@@ -62,6 +62,11 @@ pub const PAGE: u32 = 200;
 
 /// The smallest a folder's page shrinks to: the least `MaxChangesReturned` the schema takes.
 const MIN_PAGE: u32 = 1;
+/// The most conversations one run asks about. The model sends up to [`mailcraft_model::sync::MAX_THREAD_ASKS`], and a
+/// Kerio Connect measured over the storm of a thousand of them reads them as a thousand fights
+/// and drops folder reads mid-answer (#1784): the tail works down across runs instead of each
+/// run burning itself on the ask.
+const MAX_THREADS_PER_RUN: usize = 200;
 /// How many times one request is made again for a busy server.
 const BUSY_TRIES: u32 = 3;
 /// The most folders one run reads, and the most pages of one folder.
@@ -71,6 +76,17 @@ const MAX_PAGES: usize = 5_000;
 const MAX_HIERARCHY_PAGES: usize = 20;
 /// The most messages one fetch asks for.
 const MAX_FETCH: usize = 100;
+/// The last ask of a folder that outweighed the reader, said in full: which shape, which list,
+/// how many at a time, afresh or from a state, afresh spent or not — the measurements of a death
+/// are worth more than the theory of one (#1784, the folder that dies at five to the hour).
+fn run_out_of_asking(shape: &Shape, ids: bool, page: u32, state: &str, lost: bool) {
+    log::warn!(
+        "ews mail: nothing lighter to ask: shape {shape:?}, ids {ids}, {page} at a time, {}, {}",
+        if state.is_empty() { "afresh" } else { "carrying a state" },
+        if lost { "afresh spent" } else { "afresh unused" }
+    );
+}
+
 /// The most octets one fetch holds at once: it keeps every message it fetched until it returns, so
 /// it stops asking when the next one, at the most an answer may weigh, could pass this (the same
 /// as a JMAP batch, and as the engine keeps of one).
@@ -637,16 +653,16 @@ pub(crate) async fn sync_store<E: HttpExchange>(
 
 impl<E: HttpExchange> Run<'_, E> {
     /// The conversation of each of the items `ids` ([`GetItemConversations`]), a hundred to a
-    /// request, at most [`MAX_THREAD_ASKS`]: what the server answered for, until it doesn't. A busy
+    /// request, at most [`mailcraft_model::sync::MAX_THREAD_ASKS`]: what the server answered for, until it doesn't. A busy
     /// server is said in `outcome`; a request it refused is each of its items refused.
     async fn conversations(&mut self, ids: &[String], outcome: &mut Outcome) -> Vec<ThreadOf> {
         let mut out = Vec::new();
         // (The model's cap is a thousand a run; this server reads a thousand conversations as a
         // thousand fights and drops folder reads mid-answer while it's at it — the log's
-        // "couldn't be read" folders are always the ones asked after the storm started. Two
-        // hundred a run: the tail works down across runs instead of burning each one (#1784,
-        // measured 20:55 and 21:00).)
-        let ids = ids.get(..ids.len().min(MAX_THREAD_ASKS.min(200))).unwrap_or_default();
+        // "couldn't be read" folders are always the ones asked after the storm started.
+        // [`MAX_THREADS_PER_RUN`] a run: the tail works down across runs instead of burning
+        // each one (#1784).)
+        let ids = ids.get(..ids.len().min(MAX_THREADS_PER_RUN)).unwrap_or_default();
         for some in ids.chunks(MAX_CONVERSATIONS) {
             let op = GetItemConversations::new(some);
             let said = match self.ask(&op.element(), &|reply| op.answer(reply)).await {
@@ -941,7 +957,7 @@ impl<E: HttpExchange> Run<'_, E> {
                 // outweighed there costs its one problem, as any answer that can't be read.)
                 // (A delta that outweighs the reader even at the smallest page is a server that
                 // can't say what happened since the state in anything this program can read:
-                // measured on Kerio at 21:29, where the heavy folders' deltas — ten thousand
+                // measured on Kerio, where the heavy folders' deltas — ten thousand
                 // read-flag changes deep — outweigh the reader however small the page is asked,
                 // while their afresh listings page fine. A state that can't be told is a state
                 // lost, whatever the words were; the folder is read afresh, once, before it
@@ -961,6 +977,7 @@ impl<E: HttpExchange> Run<'_, E> {
                         if self.page > MIN_PAGE {
                             self.page = (self.page / 2).max(MIN_PAGE);
                         } else {
+                            run_out_of_asking(&self.shape, self.ids, self.page, &state, lost);
                             return Err(Asked::TooLarge);
                         }
                     } else {
@@ -984,6 +1001,7 @@ impl<E: HttpExchange> Run<'_, E> {
                             // where the ids lesson would have taken over.)
                             self.page = (self.page / 2).max(MIN_PAGE);
                         } else {
+                            run_out_of_asking(&self.shape, self.ids, self.page, &state, lost);
                             return Err(Asked::TooLarge);
                         }
                     }

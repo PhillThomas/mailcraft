@@ -141,7 +141,7 @@ impl SyncFolderItems {
             // (Over the `IdOnly` base nothing comes by itself: the subject, the attachment flag
             // and the read and draft state are named with the rest. The read state above all:
             // an answer without it parses as unread, and an `Update` so parsed turns read
-            // messages unread on the way in (#1784, benandez's repro).)
+            // messages unread on the way in (#1784, the review's repro).)
             extra = extra.child(uri("item:Subject")).child(uri("item:HasAttachments")).child(uri("message:IsRead")).child(uri("message:IsDraft"));
             if flag {
                 extra = extra.child(uri("item:Flag"));
