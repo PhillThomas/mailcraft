@@ -98,6 +98,7 @@ pub(crate) enum Asked {
 }
 
 /// What ends a run.
+#[derive(Debug)]
 pub(crate) enum Stop {
     Cancelled,
     Auth,
@@ -729,7 +730,13 @@ impl<E: HttpExchange> Run<'_, E> {
                 Ok(true) => failed_in_a_row = 0,
                 // (A folder the server doesn't have: the folder list takes it away.)
                 Ok(false) => {}
-                Err(Asked::Stop(stop)) => return Err(Asked::Stop(stop)),
+                Err(Asked::Stop(stop)) => {
+                    // (Which folder did the server die on? The line the user sees doesn't say,
+                    // and a stop on folder seven of eight is a different story from a stop on
+                    // folder one. One INFO, every stop, #1784.)
+                    log::info!("ews mail: the server stopped answering on folder {number} of {folders} ({folder}): {stop:?}");
+                    return Err(Asked::Stop(stop));
+                }
                 // A folder that is blocked is not a server that is failing: the other folders go on,
                 // and it doesn't count towards the folders in a row (the engine says which it was).
                 Err(Asked::Unreadable) => {
@@ -743,7 +750,14 @@ impl<E: HttpExchange> Run<'_, E> {
                     // Say which folder and what the server answered with: without it the owner
                     // has one line for the whole run and nothing to chase (#1784's Kerio names
                     // one folder of eight, every five minutes, forever).
-                    log::warn!("ews mail: the changes of a folder couldn't be read: {} ({})", folder, match &other { Asked::Code(code) => code.to_string(), _ => "an answer this program can't read".to_string() });
+                    log::warn!(
+                        "ews mail: the changes of a folder couldn't be read: {} ({})",
+                        folder,
+                        match &other {
+                            Asked::Code(code) => code.to_string(),
+                            _ => "an answer this program can't read".to_string(),
+                        }
+                    );
                     out.line("Some folders couldn't be read from the server");
                     failed_in_a_row = failed_in_a_row.saturating_add(1);
                     if failed_in_a_row >= MAX_IN_A_ROW {
