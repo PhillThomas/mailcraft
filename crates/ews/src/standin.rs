@@ -215,6 +215,9 @@ pub struct State {
     pub refuses_ids_barely: bool,
     /// Every `SyncFolderItems` carrying a sync state is refused with the same bare fault.
     pub refuses_delta_barely: bool,
+    /// …and one whose delta answers (any read that carries a state) outweigh the reader no
+    /// matter how small the page: the state carries more than the socket can tell (#1784).
+    pub oversized_deltas: bool,
     /// With [`Hostile::BadItems`]: only the items of this folder (its id) are bad; empty for all.
     pub bad_items_in: String,
     /// How many ids have been given out.
@@ -336,6 +339,7 @@ impl Default for State {
             refuses_ids: false,
             refuses_ids_barely: false,
             refuses_delta_barely: false,
+            oversized_deltas: false,
             bad_items_in: String::new(),
             issued: 0,
             lacks_flag: false,
