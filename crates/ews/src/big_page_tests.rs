@@ -34,6 +34,11 @@ fn sync(standin: &StandIn, pieces: &mut Vec<EwsMailResult>) {
     block_on(sync_mail(&client(), standin, &request(), &cancel, &mut |_| true, &mut |piece| pieces.push(piece))).unwrap();
 }
 
+/// A page asked as bare ids: the light base and nothing named on it.
+fn asked_sparse(body: &str) -> bool {
+    body.contains("<t:BaseShape>IdOnly</t:BaseShape>") && !body.contains("item:Preview") && !body.contains("message:ToRecipients")
+}
+
 /// The stand-in with a heavy inbox: every message's `Preview` padded, as an item's weight is
 /// what its asked-for properties weigh.
 fn heavy_inbox() -> StandIn {
@@ -189,7 +194,7 @@ fn a_server_that_sends_whole_messages_with_the_changes_is_asked_as_ids() {
     let id_only: Vec<(usize, String)> = asked
         .iter()
         .enumerate()
-        .filter(|(_, a)| a.body.contains("<t:BaseShape>IdOnly</t:BaseShape>"))
+        .filter(|(_, a)| asked_sparse(&a.body))
         .map(|(i, a)| (i, folder_of(&a.body)))
         .collect();
     assert!(!id_only.is_empty(), "a page was asked as ids");
@@ -197,7 +202,7 @@ fn a_server_that_sends_whole_messages_with_the_changes_is_asked_as_ids() {
     let after: Vec<&&crate::standin::Asked> = asked[id_only.last().unwrap().0 + 1..].iter().filter(|a| folder_of(&a.body) != inbox).collect();
     assert!(!after.is_empty(), "a light folder is read after the heavy one — the precondition of what follows");
     for a in &after {
-        assert!(a.body.contains("<t:BaseShape>Default</t:BaseShape>"), "the light folder keeps the schema shape");
+        assert!(a.body.contains("item:Preview"), "the light folder is asked light and named too");
         assert!(a.body.contains("<m:MaxChangesReturned>200</m:MaxChangesReturned>"), "and the light folder starts at the full page");
     }
     assert!(asked.len() <= 8, "two refusals teach the shape, and every folder after reads light: {} asks", asked.len());
@@ -231,11 +236,11 @@ fn a_server_that_refuses_both_the_weight_and_the_ids_asking_costs_one_problem_an
     read.sort();
     read.dedup();
     assert!(read.len() > 2, "the run went on past the folder it couldn't read: {} folders asked", read.len());
-    let ids = asked.iter().filter(|a| a.body.contains("<t:BaseShape>IdOnly</t:BaseShape>")).count();
+    let ids = asked.iter().filter(|a| asked_sparse(&a.body)).count();
     assert_eq!(ids, 2, "the ids asking is tried twice — with the flag and without — and given up for the run when both are refused: {ids}");
     // (The phantom damage the re-review named: the schema step-downs must not fire on a page
     // that never asked their fields. A later folder still asked with the preview proves it.)
-    let first_ids = asked.iter().position(|a| a.body.contains("<t:BaseShape>IdOnly</t:BaseShape>")).unwrap_or_default();
+    let first_ids = asked.iter().position(|a| asked_sparse(&a.body)).unwrap_or_default();
     assert!(
         asked[first_ids + 1..].iter().any(|a| a.body.contains("item:Preview")),
         "the shape of the run was untouched: later folders are still asked with the preview"
@@ -281,7 +286,7 @@ fn lone_refusals_on_either_side_of_a_read_page_only_halve_never_switch_the_shape
     let state = standin.state();
     let asked: Vec<&crate::standin::Asked> = state.requests.iter().filter(|r| r.operation == "SyncFolderItems").collect();
     assert!(
-        !asked.iter().any(|a| a.body.contains("<t:BaseShape>IdOnly</t:BaseShape>")),
+        !asked.iter().any(|a| asked_sparse(&a.body)),
         "no page of this folder was ever asked as ids: the refusals were never consecutive"
     );
     assert!(
@@ -316,7 +321,7 @@ fn a_refused_ids_asking_falls_back_to_halving_that_eventually_fits() {
     assert!(pieces.last().is_some_and(|p| p.whole), "the folder's delta reached its end");
     let state = standin.state();
     let asked: Vec<&crate::standin::Asked> = state.requests.iter().filter(|r| r.operation == "SyncFolderItems").collect();
-    let ids = asked.iter().filter(|a| a.body.contains("<t:BaseShape>IdOnly</t:BaseShape>")).count();
+    let ids = asked.iter().filter(|a| asked_sparse(&a.body)).count();
     assert_eq!(ids, 2, "the refused asking is probed twice for the whole run — once with the flag, once without — then remembered: {ids}");
     assert!(asked.len() <= 24, "the halving is bounded and the reading is steady: {} asks", asked.len());
 }
@@ -353,7 +358,7 @@ fn read_messages_listed_with_the_light_shape_arrive_read() {
     assert!(wrong.is_empty(), "read stayed read and unread stayed unread under the light list: {wrong:?}");
     let state = standin.state();
     assert!(
-        state.requests.iter().any(|r| r.operation == "SyncFolderItems" && r.body.contains("<t:BaseShape>IdOnly</t:BaseShape>")),
+        state.requests.iter().any(|r| r.operation == "SyncFolderItems" && asked_sparse(&r.body)),
         "the folder did switch to the light asking, which is where the fault lived"
     );
 }
@@ -388,7 +393,7 @@ fn a_flagged_message_listed_with_the_light_shape_arrives_flagged() {
         state
             .requests
             .iter()
-            .any(|r| r.operation == "SyncFolderItems" && r.body.contains("<t:BaseShape>IdOnly</t:BaseShape>") && r.body.contains("item:Flag")),
+            .any(|r| r.operation == "SyncFolderItems" && asked_sparse(&r.body) && r.body.contains("item:Flag")),
         "it was the light asking that named the flag, as the full run's shape does"
     );
 }
@@ -418,7 +423,7 @@ fn a_stepped_down_run_asks_the_light_list_without_the_flag() {
     }
     let state = standin.state();
     let ids_asks: Vec<&crate::standin::Asked> =
-        state.requests.iter().filter(|r| r.operation == "SyncFolderItems" && r.body.contains("<t:BaseShape>IdOnly</t:BaseShape>")).collect();
+        state.requests.iter().filter(|r| r.operation == "SyncFolderItems" && asked_sparse(&r.body)).collect();
     assert!(!ids_asks.is_empty(), "the folder did take up the light asking");
     assert!(ids_asks.iter().all(|a| !a.body.contains("item:Flag")), "no light page of a stepped-down run named the flag");
 }
@@ -539,7 +544,7 @@ fn a_light_list_refused_with_a_bare_fault_falls_back_likewise() {
     assert!(pieces.last().is_some_and(|p| p.whole), "the folder's delta reached its end");
     let state = standin.state();
     let asked: Vec<&crate::standin::Asked> = state.requests.iter().filter(|r| r.operation == "SyncFolderItems").collect();
-    let ids = asked.iter().filter(|a| a.body.contains("<t:BaseShape>IdOnly</t:BaseShape>")).count();
+    let ids = asked.iter().filter(|a| asked_sparse(&a.body)).count();
     assert_eq!(ids, 2, "the refused asking is probed twice for the run and then remembered, named or not: {ids}");
 }
 
@@ -622,7 +627,7 @@ fn a_bare_client_fault_on_a_state_carried_page_refuses_the_light_asking_not_the_
         again.iter().flat_map(|p| &p.pages).find(|page| page.messages.iter().any(|m| m.subject.starts_with("Big "))).expect("the changes came down");
     assert!(!inbox.afresh, "the folder was not thrown away and re-listed: its state was kept (from={:?})", inbox.from);
     let state = standin.state();
-    let ids = state.requests.iter().filter(|a| a.operation == "SyncFolderItems" && a.body.contains("<t:BaseShape>IdOnly</t:BaseShape>")).count();
+    let ids = state.requests.iter().filter(|a| a.operation == "SyncFolderItems" && asked_sparse(&a.body)).count();
     assert_eq!(ids, 2, "probed twice for the run — with the flag and without — then given up: {ids}");
 }
 
