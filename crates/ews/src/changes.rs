@@ -198,6 +198,12 @@ pub struct ItemUpdate {
     pub reply_to: Option<Vec<Address>>,
     /// `message:IsReadReceiptRequested` (a draft).
     pub read_receipt: Option<bool>,
+    /// The flag as `PR_FLAG_STATUS` (0x1090) instead of `item:Flag`: for a server whose schema
+    /// has no flag family, which is how Kerio takes it — measured, this shape
+    /// answered `NoError` there and the flag appeared as IMAP's `\Flagged` and in the web mail
+    /// at once, `0` clearing it. The flag's dates are `item:Flag`'s alone: a tag carries the
+    /// status and nothing else (#1784, the flag).
+    pub flag_tag: Option<FlagStatus>,
 }
 
 impl ItemUpdate {
