@@ -257,6 +257,16 @@ impl ItemUpdate {
         if let Some(flag) = &self.flag {
             put(Self::set("item:Flag", "t:Message", flag_element(flag)));
         }
+        if let Some(status) = self.flag_tag {
+            let uri = || Element::new("t:ExtendedFieldURI").attr("PropertyTag", "0x1090").attr("PropertyType", "Integer");
+            let value = match status {
+                FlagStatus::None => "0",
+                FlagStatus::Complete => "1",
+                FlagStatus::Flagged => "2",
+            };
+            let property = Element::new("t:ExtendedProperty").child(uri()).child(Element::new("t:Value").text(value));
+            put(Element::new("t:SetItemField").child(uri()).child(Element::new("t:Message").child(property)));
+        }
         if let Some(categories) = &self.categories {
             if categories.is_empty() {
                 put(Self::clear("item:Categories"));
