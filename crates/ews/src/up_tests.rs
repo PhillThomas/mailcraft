@@ -1173,3 +1173,28 @@ fn the_clear_copies_of_a_marker_are_moved_to_deleted_items() {
     let (found, whole) = crate::compose::FindDraft::new(None, "mark-7").all(&reply).unwrap();
     assert!(found.is_empty() && !whole);
 }
+
+/// The flag over the tag, written and cleared the way a server without a flag family
+/// takes it (measured on Kerio 2026-11-24: the set lands as IMAP's `\Flagged`, the delete
+/// answers the flag as none; [MS-OXOFLAG] clears by deleting, not by writing a number).
+#[test]
+fn the_flag_over_the_tag_is_written_as_set_and_cleared_as_delete() {
+    use crate::changes::{ItemUpdate, UpdateItem};
+    use mailcraft_model::FlagStatus;
+    let body = UpdateItem::marks("ID1", ItemUpdate { flag_tag: Some(FlagStatus::Flagged), ..ItemUpdate::default() }).element().write();
+    assert!(
+        body.contains("t:SetItemField") && body.contains("PropertyTag=\"0x1090\"") && body.contains("<t:Value>2</t:Value>"),
+        "flagged is written as MAPI numbers it: {body}"
+    );
+    assert!(
+        body.contains("t:ExtendedFieldURI") && !body.contains("item:Flag"),
+        "the tag answers directly under SetItemField, and the flag family is never named"
+    );
+    let body = UpdateItem::marks("ID1", ItemUpdate { flag_tag: Some(FlagStatus::Complete), ..ItemUpdate::default() }).element().write();
+    assert!(body.contains("<t:Value>1</t:Value>"), "a worked-through flag is 1");
+    let body = UpdateItem::marks("ID1", ItemUpdate { flag_tag: Some(FlagStatus::None), ..ItemUpdate::default() }).element().write();
+    assert!(
+        body.contains("t:DeleteItemField") && body.contains("PropertyTag=\"0x1090\"") && !body.contains("<t:Value>"),
+        "clearing deletes the property: {body}"
+    );
+}
