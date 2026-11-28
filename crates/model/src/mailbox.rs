@@ -524,6 +524,14 @@ pub struct Account {
     /// to Microsoft Graph (R3.7). Nothing for every other account.
     #[serde(skip_serializing_if = "GraphSwitch::is_default", deserialize_with = "crate::sync::lenient_or_default")]
     pub graph_switch: GraphSwitch,
+    /// For an Exchange server account: the address of the server that answered the read state
+    /// asked the MAPI way by refusing the asking by name ([`crate::sync::EwsMailResult::naming_refused`])
+    /// — so the naming is not asked of *that server* again, kept with the account like its sync
+    /// states across runs and restarts, and retired by its own terms: move the account to
+    /// another server and the new one is asked fresh. Only a considered, proved refusal names a
+    /// server here; a failed connection says nothing.
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "crate::sync::lenient_or_default")]
+    pub ews_naming_refused_for: String,
     /// For a **shared mailbox** (a mailbox of the owner's organisation that the owner was given
     /// Full Access to, such as `support@`): the Microsoft account it is opened through, whose
     /// sign-in reads it. Its address is [`Account::email`]; it has no sign-in of its own, and its

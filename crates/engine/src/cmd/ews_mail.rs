@@ -174,6 +174,7 @@ fn base(s: &Session, account: Id) -> Result<EwsMailRequest, CmdError> {
         username: server.username.clone(),
         trusted: server.trusted.clone(),
         archive: a.is_archive(),
+        naming_refused: !server.url.is_empty() && a.ews_naming_refused_for == server.url,
         ..Default::default()
     })
 }
@@ -430,10 +431,26 @@ pub fn apply_ews_mail(s: &mut Session, result: EwsMailResult) -> CmdResult {
 
 fn apply_ews_news(s: &mut Session, result: EwsMailResult) -> CmdResult {
     let account = result.account;
+    let naming_refused = result.naming_refused;
+    let server_url = result.url.clone();
     let taken = take_in(s, result);
     // A piece that was refused is a piece lost: the end of its run removes nothing.
     if taken.is_err() {
         s.ews_run_cut.insert(account);
+    }
+    // (Kept on the account against the server that said it, as its sync states are kept: the
+    // refusal is the server's considered answer, proved by the page that came after it, and it
+    // holds across runs and restarts — until the account moves to another server, which the
+    // address beside the lesson retires on its own. A transport failure never says it, so a
+    // dropped connection costs the naming nothing (#1784, the review). A refused piece is no
+    // reason to lose the answer the same piece carries: what the server said it said whatever
+    // became of the messages beside it.)
+    if naming_refused
+        && !server_url.is_empty()
+        && let Ok(a) = s.mailbox.account_mut(account)
+        && a.ews_naming_refused_for != server_url
+    {
+        a.ews_naming_refused_for = server_url;
     }
     taken
 }

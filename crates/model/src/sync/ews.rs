@@ -147,6 +147,12 @@ pub struct EwsMailRequest {
     /// Where each folder's mail goes on from; a folder that isn't here is read from its start.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<EwsFolderState>,
+    /// This account's server refused to be asked the read state the MAPI way — refused it by
+    /// name, in an answer, not failed to reach it ([`EwsMailResult::naming_refused`], kept on the
+    /// account by the engine): the naming is not asked again. It comes back false for a new
+    /// account, and for one whose owner changed servers.
+    #[serde(skip_serializing_if = "is_false")]
+    pub naming_refused: bool,
     /// The changes of folders made here, first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FolderChange>,
@@ -328,6 +334,13 @@ pub struct EwsMailResult {
     /// the account names another server. Never logged.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub url: String,
+    /// The run was refused the read state asked as an extended property — refused by name, in a
+    /// considered answer; a dropped connection or any other transport failure says nothing and
+    /// never sets it. The engine keeps it on the account as its sync states are kept, so the
+    /// naming stays unasked across runs and restarts until the account's server changes
+    /// ([`EwsMailRequest::naming_refused`], #1784).
+    #[serde(skip_serializing_if = "is_false")]
+    pub naming_refused: bool,
     /// What became of the changes of folders sent.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FolderChangeDone>,

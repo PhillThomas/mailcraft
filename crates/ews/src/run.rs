@@ -216,6 +216,16 @@ pub(crate) struct Run<'a, E: HttpExchange> {
     pub(crate) extended: bool,
     /// The extended asking was given up for the run: said once.
     pub(crate) extended_said: bool,
+    /// This run was refused the naming by name — a considered answer, not a lost connection.
+    /// Handed up on the results so the engine can keep it on the account; the run itself starts
+    /// with the naming off when the account already carries the lesson
+    /// ([`EwsMailRequest::naming_refused`], #1784, the review).
+    pub(crate) naming_refused: bool,
+    /// A refusal this run has been given but not yet proved: a fault in SOAP's own blaming
+    /// words may be a transient server trouble wearing the naming's coat, so the naming is
+    /// only kept from it once the page asked again without the naming succeeds (#1784, the
+    /// review — a refusal proved is the server's answer, an unproved one is nothing).
+    pub(crate) naming_suspect: bool,
 }
 
 impl<'a, E: HttpExchange> Run<'a, E> {
@@ -242,6 +252,8 @@ impl<'a, E: HttpExchange> Run<'a, E> {
             ids_flag: true,
             extended: true,
             extended_said: false,
+            naming_refused: false,
+            naming_suspect: false,
         }
     }
 }
@@ -610,6 +622,9 @@ pub(crate) async fn sync_store<E: HttpExchange>(
 ) {
     let mut run = Run::new(client, exchange, cancel, wait);
     run.store = store;
+    // (The naming lesson the account already carries goes before the asking: a server that
+    // refused it by name is not asked again (#1784, the review).)
+    run.extended = !request.naming_refused;
     let mut out = Outcome::default();
     if let Err(stop) = run.all(request, &mut out, emit).await {
         match stop {
@@ -654,6 +669,7 @@ pub(crate) async fn sync_store<E: HttpExchange>(
         stopped: out.stopped,
         auth_refused: out.auth_refused,
         blocked: out.blocked,
+        naming_refused: run.naming_refused,
         threads,
         ..base(request)
     });
@@ -877,6 +893,12 @@ impl<E: HttpExchange> Run<'_, E> {
             op.extended = self.extended;
             let page = match self.ask(&op.element(), &|reply| op.answer(reply)).await {
                 Ok(page) => {
+                    // (The page the naming wasn't in came through: what refused with it was
+                    // the naming itself, and the lesson is the server's answer from here on.)
+                    if self.naming_suspect {
+                        self.naming_suspect = false;
+                        self.naming_refused = true;
+                    }
                     if page.read_unsaid > 0 && !self.read_unsaid {
                         self.read_unsaid = true;
                         log::info!("ews mail: the server gave a read-state change that says no state; it is passed over");
@@ -951,6 +973,7 @@ impl<E: HttpExchange> Run<'_, E> {
                     if self.extended && !self.ids =>
                 {
                     self.extended = false;
+                    self.naming_refused = true;
                     if !self.extended_said {
                         self.extended_said = true;
                         log::info!("ews mail: the server won't take the read state asked as an extended property; not asking again");
@@ -962,6 +985,7 @@ impl<E: HttpExchange> Run<'_, E> {
                 // state the afresh answer below is for (#1784, the review).)
                 Err(Asked::Code(ResponseCode::Other(_))) if self.extended && !self.ids && state.is_empty() => {
                     self.extended = false;
+                    self.naming_suspect = true;
                     if !self.extended_said {
                         self.extended_said = true;
                         log::info!("ews mail: the server won't take the read state asked as an extended property; not asking again");
@@ -1086,6 +1110,7 @@ impl<E: HttpExchange> Run<'_, E> {
                 }],
                 progress: Some(GraphProgress { folder: folder.to_owned(), read, total: 0, number, folders }),
                 partial: true,
+                naming_refused: self.naming_refused,
                 ..base(request)
             });
             afresh = false;

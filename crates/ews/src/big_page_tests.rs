@@ -29,14 +29,10 @@ fn client() -> Client {
 fn request() -> EwsMailRequest {
     EwsMailRequest { email: "ada@example.org".into(), url: URL.into(), list_folders: true, ..Default::default() }
 }
+
 fn sync(standin: &StandIn, pieces: &mut Vec<EwsMailResult>) {
     let cancel = AtomicBool::new(false);
     block_on(sync_mail(&client(), standin, &request(), &cancel, &mut |_| true, &mut |piece| pieces.push(piece))).unwrap();
-}
-
-/// A page asked as bare ids: the light base and nothing named on it.
-fn asked_sparse(body: &str) -> bool {
-    body.contains("<t:BaseShape>IdOnly</t:BaseShape>") && !body.contains("item:Preview") && !body.contains("message:ToRecipients")
 }
 
 /// The stand-in with a heavy inbox: every message's `Preview` padded, as an item's weight is
@@ -191,18 +187,14 @@ fn a_server_that_sends_whole_messages_with_the_changes_is_asked_as_ids() {
     // is read after the heavy one and asked in the schema shape at the full page.)
     let folder_of = |b: &str| -> String { b.split("FolderId Id=\"").nth(1).unwrap_or_default().split('"').next().unwrap_or_default().to_string() };
     let inbox = state.folders.iter().find(|f| f.distinguished == "inbox").map(|f| f.id.clone()).unwrap_or_default();
-    let id_only: Vec<(usize, String)> = asked
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| asked_sparse(&a.body))
-        .map(|(i, a)| (i, folder_of(&a.body)))
-        .collect();
+    let id_only: Vec<(usize, String)> =
+        asked.iter().enumerate().filter(|(_, a)| asked_sparse(&a.body)).map(|(i, a)| (i, folder_of(&a.body))).collect();
     assert!(!id_only.is_empty(), "a page was asked as ids");
     assert!(id_only.iter().all(|(_, f)| *f == inbox), "only the heavy folder was asked as ids: {id_only:?}");
     let after: Vec<&&crate::standin::Asked> = asked[id_only.last().unwrap().0 + 1..].iter().filter(|a| folder_of(&a.body) != inbox).collect();
     assert!(!after.is_empty(), "a light folder is read after the heavy one — the precondition of what follows");
     for a in &after {
-        assert!(a.body.contains("item:Preview"), "the light folder is asked light and named too");
+        assert!(a.body.contains("item:Preview"), "the light folder keeps the schema shape");
         assert!(a.body.contains("<m:MaxChangesReturned>200</m:MaxChangesReturned>"), "and the light folder starts at the full page");
     }
     assert!(asked.len() <= 8, "two refusals teach the shape, and every folder after reads light: {} asks", asked.len());
@@ -240,7 +232,7 @@ fn a_server_that_refuses_both_the_weight_and_the_ids_asking_costs_one_problem_an
     assert_eq!(ids, 2, "the ids asking is tried twice — with the flag and without — and given up for the run when both are refused: {ids}");
     // (The phantom damage the re-review named: the schema step-downs must not fire on a page
     // that never asked their fields. A later folder still asked with the preview proves it.)
-    let first_ids = asked.iter().position(|a| asked_sparse(&a.body)).unwrap_or_default();
+    let first_ids = asked.iter().position(|a| asked_sparse(&a.body)).expect("a sparse page was asked by now");
     assert!(
         asked[first_ids + 1..].iter().any(|a| a.body.contains("item:Preview")),
         "the shape of the run was untouched: later folders are still asked with the preview"
@@ -285,10 +277,7 @@ fn lone_refusals_on_either_side_of_a_read_page_only_halve_never_switch_the_shape
     }
     let state = standin.state();
     let asked: Vec<&crate::standin::Asked> = state.requests.iter().filter(|r| r.operation == "SyncFolderItems").collect();
-    assert!(
-        !asked.iter().any(|a| asked_sparse(&a.body)),
-        "no page of this folder was ever asked as ids: the refusals were never consecutive"
-    );
+    assert!(!asked.iter().any(|a| asked_sparse(&a.body)), "no page of this folder was ever asked as ids: the refusals were never consecutive");
     assert!(
         asked.iter().any(|a| a.body.contains("<m:MaxChangesReturned>50</m:MaxChangesReturned>")),
         "the second lone refusal halved once more, to fifty"
@@ -358,7 +347,7 @@ fn read_messages_listed_with_the_light_shape_arrive_read() {
     assert!(wrong.is_empty(), "read stayed read and unread stayed unread under the light list: {wrong:?}");
     let state = standin.state();
     assert!(
-        state.requests.iter().any(|r| r.operation == "SyncFolderItems" && asked_sparse(&r.body)),
+        state.requests.iter().any(|r| r.operation == "SyncFolderItems" && r.body.contains("<t:BaseShape>IdOnly</t:BaseShape>")),
         "the folder did switch to the light asking, which is where the fault lived"
     );
 }
@@ -393,7 +382,7 @@ fn a_flagged_message_listed_with_the_light_shape_arrives_flagged() {
         state
             .requests
             .iter()
-            .any(|r| r.operation == "SyncFolderItems" && asked_sparse(&r.body) && r.body.contains("item:Flag")),
+            .any(|r| r.operation == "SyncFolderItems" && r.body.contains("<t:BaseShape>IdOnly</t:BaseShape>") && r.body.contains("item:Flag")),
         "it was the light asking that named the flag, as the full run's shape does"
     );
 }
@@ -422,8 +411,7 @@ fn a_stepped_down_run_asks_the_light_list_without_the_flag() {
         assert!(piece.errors.is_empty(), "no problem: the light asking stayed inside what this schema has: {:?}", piece.errors);
     }
     let state = standin.state();
-    let ids_asks: Vec<&crate::standin::Asked> =
-        state.requests.iter().filter(|r| r.operation == "SyncFolderItems" && asked_sparse(&r.body)).collect();
+    let ids_asks: Vec<&crate::standin::Asked> = state.requests.iter().filter(|r| r.operation == "SyncFolderItems" && asked_sparse(&r.body)).collect();
     assert!(!ids_asks.is_empty(), "the folder did take up the light asking");
     assert!(ids_asks.iter().all(|a| !a.body.contains("item:Flag")), "no light page of a stepped-down run named the flag");
 }
@@ -521,6 +509,10 @@ fn a_refused_weight_is_told_by_who_was_asked() {
     assert!(matches!(ask("m:CreateItem", true), Err(Asked::Lost)), "a mutation: lost, outcome unknown — main's answer, kept");
 }
 
+/// The light asking refused, but refused in Kerio's words rather than Exchange's: a bare SOAP
+/// `Client` fault that names no response code. A refusal of the light asking is a refusal of
+/// the light asking whatever words it comes in — the folder goes back to the schema shape and
+/// the halving finds the fit, exactly as with a named refusal (#1784, measured: four heavy
 /// folders, every sync, `refused: Client`).
 #[test]
 fn a_light_list_refused_with_a_bare_fault_falls_back_likewise() {
@@ -585,6 +577,11 @@ fn a_delta_refused_with_a_bare_fault_is_read_afresh() {
     assert!(again.iter().flat_map(|p| &p.pages).any(|page| page.afresh && !page.messages.is_empty()), "and it was read afresh, from no state");
 }
 
+/// The live shape, measured: the folder is being read from a state, the weight forces the
+/// light asking on, and Kerio answers it with the bare `Client` fault. That fault is a
+/// refusal of the light asking — which the folder is in the middle of — and not of the state
+/// it rides on: the ids asking goes off and the state is kept, rather than the whole folder
+/// being thrown away and re-listed because a fault arrived in unnamed words (#1784, the
 /// review: the order of the two answers is the whole difference).
 #[test]
 fn a_bare_client_fault_on_a_state_carried_page_refuses_the_light_asking_not_the_state() {
@@ -901,7 +898,7 @@ fn the_delta_refused_keeps_the_naming_for_the_read_afresh_it_earns() {
     );
 }
 
-/// Measured, 15:41: Kerio refuses the MAPI naming as a proper schema property, on a page
+/// Measured: Kerio refuses the MAPI naming as a proper schema property, on a page
 /// riding a state and all. A reader that hands that code to the shape's lesson walks the
 /// listing down to the bare shape and starts asking a thousand messages for their
 /// recipients. The naming is the newest thing on the page and the first thing dropped;
@@ -952,4 +949,115 @@ fn a_naming_refused_as_a_schema_property_costs_the_naming_and_never_the_shape() 
         "and the shape kept what it had: no preview lesson, no thousand asks: {}",
         after.len()
     );
+}
+
+/// Whether a `SyncFolderItems` body is the sparse asking — the `IdOnly` base with nothing of
+/// the list's weight named. Every ask is `IdOnly` since the `Default` base was measured into
+/// retirement ; what tells the shapes apart is which properties they name.
+fn asked_sparse(body: &str) -> bool {
+    body.contains("<t:BaseShape>IdOnly</t:BaseShape>") && !body.contains("item:Preview") && !body.contains("message:ToRecipients")
+}
+
+/// A server that keeps the whole-folder run at the full schema shape and says nothing about the
+/// read state over `IsRead` — an older Kerio — yet answers the MAPI tag: the naming rides every
+/// page of the run, not only the sparse ones, so the read state never waits on a folder
+/// switching shape to survive (#1784, the review's regression question — measured as answered
+/// on the production server #964 was filed against).
+#[test]
+fn a_run_that_stays_full_still_learns_the_read_state_from_the_mapi_tag() {
+    let standin = StandIn::new();
+    {
+        let mut s = standin.state();
+        s.omits_read_state = true;
+        s.answers_read_extended = true;
+        for n in 0..10 {
+            s.deliver("inbox", &format!("Tagged {n:03}"), n % 2 == 0);
+        }
+    }
+    let mut pieces: Vec<EwsMailResult> = Vec::new();
+    sync(&standin, &mut pieces);
+    let messages: Vec<_> = pieces.iter().flat_map(|p| &p.pages).flat_map(|page| page.messages.iter()).collect();
+    assert_eq!(messages.len(), 10, "the folder reads at the schema shape, nothing heavy here");
+    let state = standin.state();
+    assert!(!state.requests.iter().any(|r| r.operation == "SyncFolderItems" && asked_sparse(&r.body)), "nothing ever had reason to ask sparse");
+    assert!(messages.iter().all(|m| m.server.read_said), "every message's read state was said, by the tag");
+    let read: Vec<&str> = messages.iter().filter(|m| m.server.read).map(|m| m.subject.as_str()).collect();
+    assert_eq!(read.len(), 5, "the read ones arrive read on a full-shape page: {read:?}");
+}
+
+/// The runner carries the lesson home: a request that says the naming was refused before asks
+/// for the mailbox without ever naming it. The server that refuses the ask never gets a
+/// second chance to (#1784).
+#[test]
+fn a_run_that_earns_the_lesson_asks_the_whole_mailbox_without_the_naming() {
+    let standin = StandIn::new();
+    {
+        let mut s = standin.state();
+        s.refuses_extended = true;
+        for n in 0..3 {
+            s.deliver("inbox", &format!("After {n}"), false);
+        }
+    }
+    let request = EwsMailRequest { email: "ada@example.org".into(), url: URL.into(), list_folders: true, naming_refused: true, ..Default::default() };
+    let cancel = AtomicBool::new(false);
+    let mut pieces: Vec<EwsMailResult> = Vec::new();
+    block_on(sync_mail(&client(), &standin, &request, &cancel, &mut |_| true, &mut |piece| pieces.push(piece))).unwrap();
+    let state = standin.state();
+    assert!(
+        state.requests.iter().filter(|a| a.operation == "SyncFolderItems").all(|a| !a.body.contains("ExtendedFieldURI")),
+        "not one ask carried it"
+    );
+    assert!(
+        state.requests.iter().filter(|a| a.operation == "SyncFolderItems").all(|a| a.code == "NoError"),
+        "nothing died: nothing asked the way that dies"
+    );
+    assert_eq!(
+        pieces.iter().flat_map(|p| &p.pages).flat_map(|page| &page.messages).filter(|m| m.subject.starts_with("After ")).count(),
+        3,
+        "the whole mailbox, read clean"
+    );
+}
+
+/// What a dropped connection says is nothing. The server dies on the socket the moment the
+/// naming is in the ask: no lesson is kept — not for the run that died, and none that the
+/// engine could keep on the account either. Transport isn't data (#1784, the review).
+#[test]
+fn a_connection_that_dies_on_the_naming_says_nothing_about_it() {
+    let standin = StandIn::new();
+    {
+        let mut s = standin.state();
+        s.kills_extended = true;
+        s.deliver("inbox", "Alive", false);
+    }
+    let mut pieces: Vec<EwsMailResult> = Vec::new();
+    sync(&standin, &mut pieces);
+    let state = standin.state();
+    assert!(
+        state.requests.iter().filter(|a| a.operation == "SyncFolderItems").all(|a| a.body.contains("ExtendedFieldURI")),
+        "every ask carried it: a dead connection teaches the asking nothing"
+    );
+    assert!(!pieces.iter().any(|piece| piece.naming_refused), "and no piece carries a lesson to keep: nothing was answered");
+}
+
+/// The proving: a refusal the run was given is only kept once the page asked again without the
+/// naming comes through — a transient fault wearing the naming's coat dies unproved, and the
+/// naming is asked of that server again next run, and again, until it proves itself.
+#[test]
+fn a_refusal_only_becomes_a_lesson_when_the_page_without_the_naming_arrives() {
+    let standin = StandIn::new();
+    {
+        let mut s = standin.state();
+        s.refuses_extended = true;
+        s.deliver("inbox", "One", false);
+    }
+    let mut pieces: Vec<EwsMailResult> = Vec::new();
+    sync(&standin, &mut pieces);
+    let refused_then_read = {
+        let state = standin.state();
+        let asked: Vec<&crate::standin::Asked> = state.requests.iter().filter(|a| a.operation == "SyncFolderItems").collect();
+        asked.first().is_some_and(|a| a.body.contains("ExtendedFieldURI"))
+            && asked.get(1).is_some_and(|a| !a.body.contains("ExtendedFieldURI") && a.code == "NoError")
+    };
+    assert!(refused_then_read, "the naming was refused and the page came without it");
+    assert!(pieces.iter().any(|piece| piece.naming_refused), "proved: the lesson goes up with the results");
 }

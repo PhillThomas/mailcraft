@@ -230,6 +230,10 @@ pub struct State {
     /// Every `SyncFolderItems` naming the read state as an extended property is refused with
     /// the same bare fault — a server that won't be asked MAPI's way.
     pub refuses_extended: bool,
+    /// Every `SyncFolderItems` naming the read state as an extended property dies on the
+    /// socket instead — a connection that drops is no answer, whatever it was asking
+    /// (#1784, the review: transport isn't data).
+    pub kills_extended: bool,
     /// …or with a proper schema refusal, which is how Kerio was measured answering it: the
     /// refusal must be read as a refusal of the naming, never of the shape it rode in on.
     pub refuses_extended_as_schema: bool,
@@ -361,6 +365,7 @@ impl Default for State {
             refuses_delta_barely: false,
             oversized_deltas: false,
             refuses_extended: false,
+            kills_extended: false,
             refuses_extended_as_schema: false,
             bad_items_in: String::new(),
             issued: 0,
@@ -406,6 +411,11 @@ impl StandIn {
 impl HttpExchange for StandIn {
     fn exchange(&self, request: &HttpRequest) -> impl Future<Output = Result<HttpResponse, TransportError>> {
         let mut state = self.state();
+        // (A server that dies on the naming: the connection goes, mid-request, no answer —
+        // the transport's own way of saying nothing.)
+        if state.kills_extended && request.body().windows(b"ExtendedFieldU".len()).any(|w| w == b"ExtendedFieldU") {
+            return ready(Err(TransportError::Unreachable));
+        }
         ready(match state.name_trouble(request) {
             Some(NameTrouble::Dropped) => Err(TransportError::Other),
             Some(NameTrouble::Garbage) => Ok(HttpResponse::new(200, b"<html><body>Not a service</body></html>".to_vec())),
