@@ -219,7 +219,12 @@ fn read_fault(fault: &Node) -> Error {
             .and_then(|reason| reason.child("Text"))
             .or_else(|| fault.child("faultstring"))
             .map_or("", |text| text.text.as_str());
-        log::warn!("ews: a fault named no code; it said: {}", &said[..said.len().min(200)]);
+        // Cut by characters, never by bytes: this text is the server's, and a multi-byte
+        // character straddling byte 200 would panic the sync thread over a log line.
+        // Cut by characters, never by bytes: this text is the server's, and a multi-byte
+        // character straddling byte 200 would panic the sync thread over a log line.
+        let said: String = said.chars().take(200).collect();
+        log::warn!("ews: a fault named no code; it said: {said}");
     }
     let (busy, wait) = busy_of(&code, detail.and_then(|detail| detail.child("MessageXml")), None);
     if busy { Error::Busy { back_off_ms: wait.unwrap_or(DEFAULT_BACK_OFF_MS) } } else { Error::Server(code) }

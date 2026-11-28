@@ -133,6 +133,8 @@ mod push_only_tests;
 #[cfg(test)]
 mod recipients_cut_tests;
 #[cfg(test)]
+mod reply_tests;
+#[cfg(test)]
 mod resolve_tests;
 #[cfg(test)]
 mod tests;

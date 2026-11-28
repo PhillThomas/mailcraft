@@ -28,11 +28,6 @@ fn request() -> EwsMailRequest {
     EwsMailRequest { email: "ada@example.org".into(), url: URL.into(), list_folders: true, ..Default::default() }
 }
 
-fn sync(standin: &StandIn, pieces: &mut Vec<EwsMailResult>) {
-    let cancel = AtomicBool::new(false);
-    block_on(sync_mail(&client(), standin, &request(), &cancel, &mut |_| true, &mut |piece| pieces.push(piece))).unwrap();
-}
-
 /// The stand-in with a heavy inbox: every message's `Preview` padded, as an item's weight is
 /// what its asked-for properties weigh.
 fn heavy_inbox() -> StandIn {
@@ -47,6 +42,12 @@ fn heavy_inbox() -> StandIn {
         }
     }
     standin
+}
+
+/// Reads the whole mailbox once, collecting what came back.
+fn sync(standin: &StandIn, pieces: &mut Vec<EwsMailResult>) {
+    let cancel = AtomicBool::new(false);
+    block_on(sync_mail(&client(), standin, &request(), &cancel, &mut |_| true, &mut |piece| pieces.push(piece))).unwrap();
 }
 
 #[test]
