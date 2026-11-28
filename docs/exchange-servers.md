@@ -88,8 +88,10 @@ stand-in that refuses what the tester saw refused.
 | Won't give the recipients in the list of a folder's changes (`ErrorInvalidPropertyForOperation`) | They are asked with `GetItem`, a hundred messages to a request |
 | Changes a message only when it is named with its change key, even when told to write over what is there | The change is refused once without it; MailCraft then asks for the item's key and sends the change again with it, and asks for the key first for every change after that in the run. A draft known without a key is handled the same way |
 
-Without the preview, a message from such a server shows no preview line in the message list, and its
-flag isn't read from the server.
+Without the preview, a message from such a server shows no preview line in the message list. Its
+follow-up flag isn't asked for there — the flag state the listing does say is kept — but that a
+2010-versioned server would answer the flag the MAPI way, as Kerio does, hasn't been seen on one;
+it hasn't been met.
 
 ## Kerio Connect
 
