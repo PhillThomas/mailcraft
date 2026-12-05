@@ -27,7 +27,7 @@ fn mailbox(draft: bool) -> (Mailbox, Id, Id) {
 
 /// The delta saying `id` again, with no size, as a delta always does.
 fn delta(id: &str, change_key: &str) -> MessagePage {
-    let server = ServerMessage { id: id.into(), folder: "F".into(), change_key: change_key.into(), read: true, ..Default::default() };
+    let server = ServerMessage { id: id.into(), folder: "F".into(), change_key: change_key.into(), read: Some(true), ..Default::default() };
     MessagePage {
         folder: "F".into(),
         messages: vec![GraphMessage { server, subject: "The whole of it".into(), ..Default::default() }],

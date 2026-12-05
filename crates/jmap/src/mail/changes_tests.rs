@@ -337,7 +337,7 @@ fn each_kind_of_change_is_done_before_the_mailboxes_are_read_and_what_is_read_sh
     let page = |mailbox: &str| pieces.iter().flat_map(|p| p.pages.iter()).find(|page| page.folder == mailbox).unwrap();
     let inbox = page(&ids.inbox);
     assert_eq!(inbox.messages.iter().map(|m| m.server.id.as_str()).collect::<Vec<_>>(), [first.as_str()]);
-    assert!(inbox.messages[0].server.read && inbox.messages[0].server.answered && inbox.messages[0].server.forwarded);
+    assert!(inbox.messages[0].server.read == Some(true) && inbox.messages[0].server.answered && inbox.messages[0].server.forwarded);
     assert_eq!(page(&ids.projects).messages.iter().map(|m| m.server.id.as_str()).collect::<Vec<_>>(), [second.as_str()]);
     let listing = pieces[1].listing.as_ref().unwrap();
     assert_eq!(listing.folders.iter().map(|f| (f.total, f.unread)).collect::<Vec<_>>(), [(1, 0), (0, 0), (1, 0)], "the counts are the ones after");

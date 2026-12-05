@@ -134,7 +134,7 @@ fn a_shared_mailbox_is_searched_counted_and_a_favourite_here_and_nothing_of_it_r
     }
     assert_eq!(owners_messages(&server), before, "the owner's messages are as they were");
     // The read mark went up to the shared mailbox, and the favourite is still one.
-    assert!(s.mailbox.message(one).is_some_and(|m| m.read && m.server.as_ref().is_some_and(|server| server.read)));
+    assert!(s.mailbox.message(one).is_some_and(|m| m.read && m.server.as_ref().is_some_and(|server| server.read == Some(true))));
     assert_eq!(theirs_read(&server), 1);
     assert!(favorites(&s).contains(&their_inbox));
     let again: Value = s.run("folder.list", &json!({})).unwrap();

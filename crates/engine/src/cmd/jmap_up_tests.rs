@@ -72,9 +72,12 @@ fn marks_made_here_go_up_as_keywords_naming_only_what_differs() {
     let answer = answered(&mut s, account, vec![(first, done()), (second, done())]);
     assert_eq!((answer["pushed"].as_u64(), lines(&answer).len()), (Some(2), 0));
     let server = s.mailbox.message(one).unwrap().server.clone().unwrap();
-    assert!(server.read && server.flag == FlagStatus::Flagged && !server.answered);
+    assert!(server.read == Some(true) && server.flag == FlagStatus::Flagged && !server.answered);
     let server = s.mailbox.message(two).unwrap().server.clone().unwrap();
-    assert!(!server.read && server.answered && server.forwarded);
+    assert!(
+        server.read.is_none() && server.answered && server.forwarded,
+        "the server never said a read state for this one, and a flagged-and-answered answer invents none"
+    );
     assert!(up(&s, account).is_empty());
     // Taken off again, each is one mark that differs; a follow-up marked complete isn't flagged there.
     s.run("mail.markUnread", &json!({"ids": [one]})).unwrap();
@@ -140,7 +143,7 @@ fn marks_and_a_move_of_one_message_are_both_settled_though_the_move_gives_it_a_n
         (change, outcome)
     });
     assert_eq!(answered(&mut s, account, outcomes.collect())["pushed"].as_u64(), Some(2));
-    assert!(s.mailbox.message(one).and_then(|m| m.server.as_ref()).is_some_and(|server| server.read && server.id == "E9"));
+    assert!(s.mailbox.message(one).and_then(|m| m.server.as_ref()).is_some_and(|server| server.read == Some(true) && server.id == "E9"));
     assert!(up(&s, account).is_empty());
 }
 
@@ -281,7 +284,10 @@ fn what_a_host_says_became_of_changes_is_held_to_sizes_and_to_ids() {
     let answer = answered(&mut s, account, hostile);
     assert_eq!((answer["pushed"].as_u64(), answer["updated"].as_u64()), (Some(1), Some(1)));
     assert_eq!(s.mailbox.message(two).and_then(|m| m.server.clone()).map(|server| (server.id, server.folder)), Some(("E2".into(), "M5".into())));
-    assert!(s.mailbox.message(plan).is_some_and(|m| !m.read && !m.server.as_ref().unwrap().read));
+    assert!(
+        s.mailbox.message(plan).is_some_and(|m| !m.read && m.server.as_ref().unwrap().read.is_none_or(|said| !said)),
+        "the server never said 'Plan' read, and the stray answer says it no more"
+    );
     let said = lines(&answer);
     assert!(said.len() == 1 && said[0].starts_with("Couldn't mark 'One' as read: no Bcc: x y") && said[0].chars().count() < 500, "{said:?}");
     // More answers than a run asks about: the rest is passed over (and worked out again).
@@ -307,7 +313,7 @@ fn undo_of_a_change_that_reached_the_server_is_another_change() {
     assert_eq!(up(&s, account), [JmapChange::Move { message: two, id: "E2".into(), from: "M5".into(), to: "M1".into() }]);
     s.run("edit.undo", &json!({})).unwrap();
     assert_eq!(up(&s, account).len(), 2);
-    assert!(!s.mailbox.message(one).unwrap().read && s.mailbox.message(one).unwrap().server.as_ref().unwrap().read);
+    assert!(!s.mailbox.message(one).unwrap().read && s.mailbox.message(one).unwrap().server.as_ref().unwrap().read == Some(true));
     // Deleted for good can't be undone here: the server's copy is gone, or going.
     s.run("mail.deletePermanently", &json!({"ids": [plan]})).unwrap();
     s.run("edit.undo", &json!({})).unwrap();

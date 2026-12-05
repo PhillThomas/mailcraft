@@ -1386,3 +1386,40 @@ fn mail_moved_back_from_the_archive_is_no_new_mail() {
     assert!(crate::arrivals::arrivals(&s.mailbox, &mark).is_empty(), "no new mail to tell of");
     assert!(s.mailbox.moved_across.is_empty());
 }
+
+/// The server has never said a read state and a mark made here waits to go up: a flag-change
+/// list arriving after — saying unread — must not unsay what was changed here, the same rule
+/// that holds against a server that said false (#1783, review round).
+#[test]
+fn a_flag_change_list_says_nothing_about_a_read_mark_made_here() {
+    let (mut s, account) = session();
+    list(&mut s, account);
+    read(&mut s, account, page("F1", vec![mail("A1", "Kickoff", 1_000)], true, true), "S-1");
+    end(&mut s, account, true);
+    let a1 = here(&s, account, "A1").unwrap().id;
+    s.mailbox.message_mut(a1).unwrap().read = true; // marked read here; the server has never said one
+    let delta = EwsMessagePage { folder: "F1".into(), read: vec![ReadState { id: "A1".into(), read: false }], last: true, ..Default::default() };
+    read(&mut s, account, delta, "S-2");
+    let kickoff = here(&s, account, "A1").unwrap();
+    assert!(kickoff.read, "the mark made here stands, as it does against a server that said false");
+    assert_eq!(kickoff.server.as_ref().unwrap().read, Some(false), "and the server's own saying is recorded against it");
+}
+
+/// A message already here, said again without a read state — a shape that leaves it out: the
+/// mailbox keeps what it knew and the server's last saying stays on the record.
+#[test]
+fn a_message_said_again_without_a_read_state_keeps_the_read_state_it_had() {
+    let (mut s, account) = session();
+    list(&mut s, account);
+    read(&mut s, account, page("F1", vec![mail("A1", "Kickoff", 1_000)], true, true), "S-1");
+    end(&mut s, account, true);
+    let a1 = here(&s, account, "A1").unwrap().id;
+    s.mailbox.message_mut(a1).unwrap().read = true;
+    s.mailbox.message_mut(a1).unwrap().server.as_mut().unwrap().read = Some(true); // the server said read, and it is applied
+    let mut again = mail("A1", "Kickoff", 1_000);
+    again.server.change_key = "CK2".into(); // said again by a shape that leaves the read state out
+    read(&mut s, account, page("F1", vec![again], false, true), "S-2");
+    let kickoff = here(&s, account, "A1").unwrap();
+    assert!(kickoff.read, "nothing said unsaid nothing");
+    assert_eq!(kickoff.server.as_ref().unwrap().read, Some(true), "the server's last saying stays on the record");
+}

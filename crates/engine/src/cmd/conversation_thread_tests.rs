@@ -119,7 +119,7 @@ fn a_listing_without_a_conversation_id_keeps_the_one_known() {
     s.mailbox.folder_mut(inbox).unwrap().server = Some(mailcraft_model::ServerFolder { id: "F".into(), ..Default::default() });
     // A delta that says the message again without its conversation (as a JMAP window's marks do).
     let there = mailcraft_model::sync::GraphMessage {
-        server: ServerMessage { id: "AAk-1".into(), read: true, ..Default::default() },
+        server: ServerMessage { id: "AAk-1".into(), read: Some(true), ..Default::default() },
         subject: "Invoice".into(),
         received: 5,
         ..Default::default()
@@ -128,7 +128,7 @@ fn a_listing_without_a_conversation_id_keeps_the_one_known() {
     let result = mailcraft_model::sync::GraphMailResult { account, email: "me@example.org".into(), pages: vec![page], ..Default::default() };
     crate::cmd::graph_mail::apply_graph_mail(&mut s, result).unwrap();
     let server = s.mailbox.message(made[0]).unwrap().server.clone().unwrap();
-    assert_eq!((server.read, server.thread.as_str()), (true, "AAQkconvA"));
+    assert_eq!((server.read, server.thread.as_str()), (Some(true), "AAQkconvA"));
 }
 
 #[test]

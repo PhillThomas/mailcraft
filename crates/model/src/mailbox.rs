@@ -3164,7 +3164,7 @@ impl Mailbox {
             let server = crate::sync::ServerMessage {
                 id: out.id,
                 folder: out.folder,
-                read: m.read,
+                read: Some(m.read),
                 flag: m.flag,
                 flag_due: m.flag_due,
                 categories: m.categories.clone(),

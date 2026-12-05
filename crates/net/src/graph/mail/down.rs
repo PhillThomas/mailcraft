@@ -668,7 +668,7 @@ fn entry_of(value: &Value, folder: &str) -> Option<Entry> {
     let server = ServerMessage {
         id,
         folder: folder.to_string(),
-        read: read.unwrap_or(false),
+        read,
         // Graph says neither of the marks a JMAP server keeps as keywords.
         answered: false,
         forwarded: false,
@@ -731,6 +731,6 @@ mod tests {
         }
         // A whole message whose isRead is text is read as it says.
         let whole = json!({"id": ID, "receivedDateTime": "2027-01-15T08:00:00Z", "isRead": "true"});
-        assert!(matches!(entry_of(&whole, "F"), Some(Entry::Message(m)) if m.server.read));
+        assert!(matches!(entry_of(&whole, "F"), Some(Entry::Message(m)) if m.server.read == Some(true)));
     }
 }

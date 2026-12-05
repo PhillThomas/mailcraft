@@ -927,7 +927,7 @@ fn a_file_from_before_the_jmap_setting_reads_and_writes_as_it_was() {
     let server = ServerMessage {
         id: "AAkA".into(),
         folder: "F1".into(),
-        read: true,
+        read: Some(true),
         flag: FlagStatus::Flagged,
         categories: vec!["Red".into()],
         importance: Importance::High,
@@ -950,7 +950,7 @@ fn a_file_from_before_the_jmap_setting_reads_and_writes_as_it_was() {
     };
     as_it_was(
         &plain,
-        r#"{"id":5,"account":2,"folder":9,"messageId":"","from":{"email":""},"to":[],"subject":"","date":0,"received":0,"body":{"text":""},"read":false,"flag":"none","importance":"normal","answered":false,"forwarded":false,"draft":false,"pinned":false,"server":{"id":"AAkB","folder":"F1","read":false,"flag":"none","importance":"normal"}}"#,
+        r#"{"id":5,"account":2,"folder":9,"messageId":"","from":{"email":""},"to":[],"subject":"","date":0,"received":0,"body":{"text":""},"read":false,"flag":"none","importance":"normal","answered":false,"forwarded":false,"draft":false,"pinned":false,"server":{"id":"AAkB","folder":"F1","flag":"none","importance":"normal"}}"#,
     );
     let folder = Folder {
         id: 9,

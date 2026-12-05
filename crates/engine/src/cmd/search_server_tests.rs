@@ -148,7 +148,7 @@ fn what_graph_doesnt_understand_is_checked_here_and_deleted_mail_stays_out_of_ev
     let request = asked(&mut s).remove(0);
     assert!(s.server_search.checked_here);
     let mut read = found("AAkA-read", "in", "Budget read", NOW);
-    read.server.read = true;
+    read.server.read = Some(true);
     let messages = vec![
         found("AAkA-1", "in", "Budget unread", NOW - 60),
         read,

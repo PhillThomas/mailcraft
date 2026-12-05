@@ -265,6 +265,9 @@ pub struct State {
     /// The server's `SyncFolderItems` takes the recipients in the shape it is asked for and answers
     /// without them, as Exchange 2013 to 2019 do (#1151); `GetItem` gives them.
     pub omits_recipients: bool,
+    /// The server's `Default` shape brings no read state: it comes only when the read state is
+    /// named (measured on one server, #1783). An ask that doesn't name it answers without it.
+    pub omits_read_in_default: bool,
     /// The versions every request asked for, in order.
     pub versions: Vec<String>,
     /// The organisation's address list, for `ResolveNames` (#1262) and its Offline Address Book
@@ -355,6 +358,7 @@ impl Default for State {
             refuses_get_item: false,
             gone_from_get_item: Vec::new(),
             omits_recipients: false,
+            omits_read_in_default: false,
             versions: Vec::new(),
             directory: Vec::new(),
             oab: crate::standin_oab::Publishing::default(),

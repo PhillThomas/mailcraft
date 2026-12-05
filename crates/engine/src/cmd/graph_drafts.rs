@@ -416,7 +416,7 @@ pub fn draft_done(mb: &mut Mailbox, account: Id, done: &DraftDone, lang: mailcra
                 m.server = Some(ServerMessage {
                     id: done.id.clone(),
                     folder,
-                    read: m.read,
+                    read: Some(m.read),
                     flag: m.flag,
                     flag_due: m.flag_due,
                     categories: m.categories.clone(),

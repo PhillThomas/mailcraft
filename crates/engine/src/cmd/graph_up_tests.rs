@@ -337,7 +337,7 @@ fn what_was_made_is_the_last_synced_state_and_undo_is_another_change() {
     assert_eq!(answer["pushed"], 1);
     let here = s.mailbox.message(m).unwrap();
     let server = here.server.as_ref().unwrap();
-    assert!(server.read && here.read);
+    assert!(server.read == Some(true) && here.read);
     assert_eq!((&here.categories, &server.categories), (&merged, &merged));
     assert_eq!(changes(&s, account), []);
     // The history stays (R3.5): undoing is another change. Blue goes off again, and Green, which
@@ -415,19 +415,21 @@ fn a_refused_delete_for_good_is_put_back_at_once_with_all_that_was_fetched() {
     assert!(s.mailbox.message(m).is_none());
     let answer = delete_answered(&mut s, account, MessageOutcome::Refused { status: 403 }, None);
     assert_eq!(answer["errors"], json!(["Couldn't permanently delete 'Invoice 42': the server doesn't allow it."]));
-    // Back as the server has it (unread, in the Inbox), with its text, and nothing to send.
+    // Back in the Inbox with its text — and as the user had it read, because the server's copy
+    // said nothing of the read state: nothing said unsays no mark made here (#1783). The mark
+    // waits to go up against the unread default the server has never contradicted.
     let back = s.mailbox.messages.values().find(|m| m.subject == "Invoice 42").unwrap();
-    assert_eq!((back.folder, back.read, back.body.text.as_str()), (inbox, false, "Please pay by Friday."));
+    assert_eq!((back.folder, back.read, back.body.text.as_str()), (inbox, true, "Please pay by Friday."));
     assert_eq!(back.server.as_ref().map(|s| s.id.as_str()), Some("M-1"));
     assert!(s.mailbox.queued.is_empty());
-    assert_eq!(changes(&s, account), []);
+    assert_eq!(changes(&s, account).len(), 1, "the read mark is the one thing now waiting to go up");
 
     // Read on the server after the refusal: its folder and state are the server's now.
     let (mut s, account, m, _) = setup();
     s.mailbox.message_mut(m).unwrap().body.text = "Kept".into();
     s.run("mail.deletePermanently", &json!({"ids": [m]})).unwrap();
     let mut there = GraphMessage { subject: "Invoice 42".into(), ..Default::default() };
-    there.server = ServerMessage { id: "M-1".into(), folder: "F-ar".into(), read: true, importance: Importance::High, ..Default::default() };
+    there.server = ServerMessage { id: "M-1".into(), folder: "F-ar".into(), read: Some(true), importance: Importance::High, ..Default::default() };
     let answer = delete_answered(&mut s, account, MessageOutcome::Refused { status: 400 }, Some(there.clone()));
     assert_eq!(answer["errors"], json!(["Couldn't permanently delete 'Invoice 42': the server says it can't make that change."]));
     let archive = s.mailbox.folder_of_kind(account, FolderKind::Archive).unwrap();
@@ -507,7 +509,7 @@ fn categories_changed_on_both_sides_merge_when_the_servers_come_down_first() {
                 id: "M-1".into(),
                 folder: "F-in".into(),
                 categories: vec!["Green category".into()],
-                read: true,
+                read: Some(true),
                 ..Default::default()
             },
             subject: "Invoice 42".into(),
@@ -586,4 +588,22 @@ fn a_message_the_server_wouldnt_give_is_passed_over_in_the_background_but_still_
     apply_graph_fetch(&mut s, GraphFetchResult { account, email: "owner@example.org".into(), fetched, ..Default::default() }).unwrap();
     let here = s.mailbox.message(m).unwrap();
     assert!(!here.unfetched && here.fresh_stamps && here.headers.len() == 1, "{:?}", here.headers);
+}
+
+/// A server's copy returning after a refused delete-for-good that says no read state keeps the
+/// last one that server said: dropping it would silently cancel an unread mark waiting to go up
+/// against the server's own last saying (review round, #1783).
+#[test]
+fn a_refused_delete_keeps_the_last_said_read_state_when_the_returning_copy_says_none() {
+    let (mut s, account, m, _) = setup();
+    s.mailbox.message_mut(m).unwrap().server.as_mut().unwrap().read = Some(true); // the server said it read
+    s.mailbox.message_mut(m).unwrap().read = false; // marked unread here, waiting to go up
+    s.run("mail.deletePermanently", &json!({"ids": [m]})).unwrap();
+    let mut there = GraphMessage { server: ServerMessage { id: "M-1".into(), folder: "F-ar".into(), ..Default::default() }, ..Default::default() };
+    there.subject = "Invoice 42".into();
+    delete_answered(&mut s, account, MessageOutcome::Refused { status: 403 }, Some(there));
+    let back = s.mailbox.messages.values().find(|x| x.subject == "Invoice 42").expect("the message came back");
+    assert!(!back.read, "the unread mark made here stands");
+    assert_eq!(back.server.as_ref().unwrap().read, Some(true), "the read state the server last said is kept");
+    assert_eq!(changes(&s, account).len(), 1, "and the mark still waits to go up");
 }

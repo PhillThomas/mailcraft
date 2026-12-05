@@ -26,7 +26,7 @@ fn take(s: &mut Session, account: Id, mut result: GraphMailResult) -> Value {
 
 fn there(id: &str, read: bool) -> GraphMessage {
     GraphMessage {
-        server: ServerMessage { id: id.into(), folder: "F-in".into(), read, ..Default::default() },
+        server: ServerMessage { id: id.into(), folder: "F-in".into(), read: Some(read), ..Default::default() },
         subject: id.into(),
         ..Default::default()
     }

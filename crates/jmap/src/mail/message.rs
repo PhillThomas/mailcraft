@@ -105,7 +105,7 @@ fn server(id: &str, mailbox: &str, marks: Marks, size: u64) -> ServerMessage {
     ServerMessage {
         id: id.to_string(),
         folder: mailbox.to_string(),
-        read: marks.read,
+        read: Some(marks.read),
         answered: marks.answered,
         forwarded: marks.forwarded,
         flag: if marks.flagged { FlagStatus::Flagged } else { FlagStatus::None },

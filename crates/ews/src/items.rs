@@ -239,6 +239,20 @@ fn time(node: &Node, name: &str) -> i64 {
     node.child_in(TYPES, name).and_then(|n| mailcraft_time::iso_to_timestamp(n.text.trim(), 0)).unwrap_or(0)
 }
 
+/// The read state an element says, if it says one: an answer that leaves the field out is
+/// nothing said, which keeps the mailbox's own state rather than claiming unread (#1783 —
+/// one server leaves it out of some shapes, and a folder read afresh that way turned its
+/// whole self unread).
+fn read_said(node: &Node, name: &str) -> Option<bool> {
+    node.child_in(TYPES, name).and_then(|n| match n.text.trim() {
+        t if t.eq_ignore_ascii_case("true") || t == "1" => Some(true),
+        t if t.eq_ignore_ascii_case("false") || t == "0" => Some(false),
+        // An empty or a token that says neither is nothing said — never a claim of unread,
+        // which is the whole point of this field's three values (#1783).
+        _ => None,
+    })
+}
+
 fn flag(node: &Node, name: &str) -> bool {
     node.child_in(TYPES, name).is_some_and(|n| n.text.trim().eq_ignore_ascii_case("true"))
 }
@@ -305,7 +319,7 @@ fn read_item(item: &Node) -> Option<GraphMessage> {
     Some(GraphMessage {
         server: ServerMessage {
             id: id.to_owned(),
-            read: flag(item, "IsRead"),
+            read: read_said(item, "IsRead"),
             flag: status,
             categories,
             importance,

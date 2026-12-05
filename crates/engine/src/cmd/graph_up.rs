@@ -140,7 +140,7 @@ pub(super) fn has_unsent(mb: &Mailbox, account: Id, m: &Message) -> bool {
 }
 
 fn update_of(m: &Message, server: &ServerMessage, today: Timestamp, now: Timestamp) -> Option<MessageChange> {
-    let read = (m.read != server.read).then_some(m.read);
+    let read = (m.read != server.read.unwrap_or(false)).then_some(m.read);
     let flag_changed = m.flag != server.flag || (m.flag == FlagStatus::Flagged && m.flag_due != server.flag_due);
     let flag = flag_changed.then(|| match m.flag {
         FlagStatus::None => FlagUp { status: FlagStatus::None, ..Default::default() },
@@ -302,7 +302,7 @@ pub fn message_done(mb: &mut Mailbox, account: Id, done: &MessageChangeDone, ref
             match &done.outcome {
                 MessageOutcome::Done { categories: now, flag: went, .. } => {
                     if let Some(read) = read {
-                        server.read = *read;
+                        server.read = Some(*read);
                     }
                     if let Some(flag) = went.as_ref().or(flag.as_ref()) {
                         server.flag = flag.status;
@@ -327,8 +327,12 @@ pub fn message_done(mb: &mut Mailbox, account: Id, done: &MessageChangeDone, ref
                 }
                 _ => {
                     // Put back to how the server has it, but for what was changed again here.
+                    // A refusal of the read change itself ends at the unread default the server
+                    // never contradicted: keeping the mark would send it and be refused again,
+                    // forever. A refused DELETE is another matter — there the server refused
+                    // the deletion, not the mark — and the put-back keeps what the user had.
                     if read.is_some_and(|read| m.read == read) {
-                        m.read = server.read;
+                        m.read = server.read.unwrap_or(false);
                     }
                     if flag.as_ref().is_some_and(|f| m.flag == f.status) {
                         (m.flag, m.flag_due) = (server.flag, server.flag_due);
@@ -411,7 +415,7 @@ pub fn message_done(mb: &mut Mailbox, account: Id, done: &MessageChangeDone, ref
                     match mb.message_mut(*copy) {
                         Ok(m) if m.account == account => {
                             let base = source.unwrap_or_else(|| ServerMessage {
-                                read: m.read,
+                                read: Some(m.read),
                                 flag: m.flag,
                                 flag_due: m.flag_due,
                                 categories: m.categories.clone(),
@@ -498,11 +502,15 @@ pub(super) fn put_back(mb: &mut Mailbox, account: Id, id: &str, kept: Option<Box
         (Some(kept), Some(server), Some(folder)) => {
             let mut m = *kept;
             (m.folder, m.uid, m.synced, m.moving_out) = (folder, 0, None, None);
-            (m.read, m.flag, m.flag_due, m.importance) = (server.read, server.flag, server.flag_due, server.importance);
+            m.read = server.read.unwrap_or(m.read);
+            (m.flag, m.flag_due, m.importance) = (server.flag, server.flag_due, server.importance);
             m.categories = server.categories.clone();
-            // A size the server didn't say is the one kept (#300), as a delta's is.
+            // A size the server didn't say is the one kept (#300), as a delta's is — and so a
+            // read state it didn't say: dropping it here would silently cancel a mark waiting
+            // to go up, against a last saying the server never retracted.
             let size = if server.size > 0 { server.size } else { m.server.as_ref().map_or(0, |s| s.size) };
-            m.server = Some(ServerMessage { id: id.to_string(), gone: false, size, ..server });
+            let read = server.read.or_else(|| m.server.as_ref().and_then(|s| s.read));
+            m.server = Some(ServerMessage { id: id.to_string(), gone: false, size, read, ..server });
             let _ = mb.add_message(m);
         }
         (None, Some(server), Some(folder)) => {

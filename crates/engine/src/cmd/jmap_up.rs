@@ -42,7 +42,7 @@ pub const MAX_JMAP_CHANGES: usize = 500;
 /// The marks of `m` that differ from what `server` last said, as one change; none when none does.
 fn keywords_of(m: &Message, server: &ServerMessage) -> Option<JmapChange> {
     let differs = |here: bool, there: bool| (here != there).then_some(here);
-    let read = differs(m.read, server.read);
+    let read = (m.read != server.read.unwrap_or(false)).then_some(m.read);
     let flagged = differs(m.flag == FlagStatus::Flagged, server.flag == FlagStatus::Flagged);
     let answered = differs(m.answered, server.answered);
     let forwarded = differs(m.forwarded, server.forwarded);
@@ -227,7 +227,7 @@ pub(crate) fn change_done(mb: &mut Mailbox, account: Id, done: &JmapChangeDone, 
             let Some(mut server) = m.server.clone() else { return Became::Nothing };
             let became = match &done.outcome {
                 JmapOutcome::Done { .. } => {
-                    server.read = read.unwrap_or(server.read);
+                    server.read = read.or(server.read);
                     server.answered = answered.unwrap_or(server.answered);
                     server.forwarded = forwarded.unwrap_or(server.forwarded);
                     match flagged {
@@ -243,7 +243,7 @@ pub(crate) fn change_done(mb: &mut Mailbox, account: Id, done: &JmapChangeDone, 
                 outcome => {
                     // Put back to how the server has it, but for what was changed again here.
                     if read.is_some_and(|read| m.read == read) {
-                        m.read = server.read;
+                        m.read = server.read.unwrap_or(false);
                     }
                     // (Flagged again after a "complete" the server wouldn't take, a follow-up keeps
                     // the date it was due, which only this computer knows; not flagged, it has none.)

@@ -83,7 +83,7 @@ fn a_change_and_a_message_go_with_a_run_that_is_due_by_itself_and_the_answers_ar
     app.poll_sync();
     assert!(app.syncing());
     assert!(app.session.mailbox.message(lunch).is_none() && outbox(&app, ada) == 0);
-    assert!(app.session.mailbox.message(one).and_then(|m| m.server.as_ref()).is_some_and(|server| server.read));
+    assert!(app.session.mailbox.message(one).and_then(|m| m.server.as_ref()).is_some_and(|server| server.read == Some(true)));
     let row = |app: &MailApp| app.session.sync_progress.accounts.iter().find(|r| r.account == ada).map(|r| r.sent);
     assert_eq!(row(&app), Some(1));
     tx.send(last(&job, JmapMailResult { whole: true, ..Default::default() })).unwrap();

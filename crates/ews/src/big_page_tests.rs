@@ -346,7 +346,7 @@ fn read_messages_listed_with_the_light_shape_arrive_read() {
         .iter()
         .filter(|m| {
             let even = matches!(m.subject.chars().last(), Some('0' | '2' | '4' | '6' | '8'));
-            m.server.read != even
+            m.server.read != Some(even)
         })
         .map(|m| m.subject.as_str())
         .collect();
@@ -685,4 +685,43 @@ fn every_page_shape_asks_for_the_read_state() {
         assert_eq!(ask.body.matches("message:IsRead").count(), 1, "a page shape named the read state otherwise than once");
     }
     assert!(asked >= 4, "the heavy folder made this run walk the shapes: {asked} asks");
+}
+
+/// A server measured not to bring the read state in its `Default` shape (#1783): an ask that
+/// names it is answered, an ask that doesn't answers without it — which used to parse as
+/// unread and flip a whole afresh-read folder. A read message must survive the fresh read in
+/// the light shapes with its read state, because every shape now names it.
+#[test]
+fn a_read_message_survives_a_fresh_read_by_a_server_that_omits_the_read_state() {
+    let standin = heavy_inbox();
+    {
+        let mut s = standin.state();
+        s.omits_read_in_default = true;
+        s.deliver("inbox", "Worth reading", true);
+    }
+    let mut pieces: Vec<EwsMailResult> = Vec::new();
+    sync(&standin, &mut pieces);
+    let read_one = pieces
+        .iter()
+        .flat_map(|p| &p.pages)
+        .flat_map(|page| &page.messages)
+        .find(|m| m.subject == "Worth reading")
+        .expect("the read message came down the first time");
+    assert_eq!(read_one.server.read, Some(true), "the first read brought the read state, which every shape names");
+    // (The same folder read afresh again, as a folder whose state was lost is: the heavy pages
+    // send the run down the shapes, and none of them may answer the read message unread.)
+    let mut again: Vec<EwsMailResult> = Vec::new();
+    sync(&standin, &mut again);
+    let read_one = again
+        .iter()
+        .flat_map(|p| &p.pages)
+        .flat_map(|page| &page.messages)
+        .find(|m| m.subject == "Worth reading")
+        .expect("the read message came down the fresh read too");
+    assert_eq!(read_one.server.read, Some(true), "the fresh read kept it read: an answer without the read state would say nothing, never unread");
+    assert!(
+        again.iter().all(|piece| piece.errors.is_empty()),
+        "the heavy folder's fresh read cost no problem: {:?}",
+        again.iter().map(|p| &p.errors).collect::<Vec<_>>()
+    );
 }

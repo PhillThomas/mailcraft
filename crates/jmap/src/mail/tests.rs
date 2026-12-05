@@ -197,18 +197,18 @@ fn a_first_run_lists_the_mailboxes_and_reads_each_window_whole() {
     assert_eq!(m.server.size, u64::try_from(mail("third").len()).unwrap());
     assert_eq!(
         (m.server.folder.as_str(), m.server.read, m.server.flag, m.server.answered, m.server.forwarded),
-        (ids.inbox.as_str(), false, FlagStatus::Flagged, true, false)
+        (ids.inbox.as_str(), Some(false), FlagStatus::Flagged, true, false)
     );
-    assert_eq!((inbox.messages[1].server.read, inbox.messages[1].server.flag), (false, FlagStatus::None));
-    assert!(inbox.messages[2].server.read);
+    assert_eq!((inbox.messages[1].server.read, inbox.messages[1].server.flag), (Some(false), FlagStatus::None));
+    assert_eq!(inbox.messages[2].server.read, Some(true));
     // The others: their own marks and their own mailbox.
     let sent = &page_of(&pieces, &ids.sent).messages[0];
     assert_eq!(
         (sent.server.id.as_str(), sent.server.read, sent.server.forwarded, sent.server.folder.as_str()),
-        (outgoing.as_str(), true, true, ids.sent.as_str())
+        (outgoing.as_str(), Some(true), true, ids.sent.as_str())
     );
     let drafted = &page_of(&pieces, &ids.drafts).messages[0];
-    assert_eq!((drafted.server.id.as_str(), drafted.draft, drafted.server.read), (draft.as_str(), Some(true), true));
+    assert_eq!((drafted.server.id.as_str(), drafted.draft, drafted.server.read), (draft.as_str(), Some(true), Some(true)));
     assert_eq!(ids_of(page_of(&pieces, &ids.apollo)), [nested.as_str()]);
     // Mailboxes with no mail are complete listings of nothing.
     assert!(page_of(&pieces, &ids.trash).messages.is_empty() && page_of(&pieces, &ids.trash).afresh);
@@ -267,8 +267,8 @@ fn the_second_run_reads_the_keywords_of_what_the_engine_has_and_the_headers_of_w
         assert_eq!(known, &blank, "nothing but the marks");
         assert_eq!(known.server.folder, ids.inbox);
     }
-    assert_eq!((inbox.messages[1].server.read, inbox.messages[1].server.flag), (false, FlagStatus::Flagged));
-    assert_eq!((inbox.messages[2].server.read, inbox.messages[2].server.flag), (true, FlagStatus::None));
+    assert_eq!((inbox.messages[1].server.read, inbox.messages[1].server.flag), (Some(false), FlagStatus::Flagged));
+    assert_eq!((inbox.messages[2].server.read, inbox.messages[2].server.flag), (Some(true), FlagStatus::None));
 
     // Asked: the list, the window with the keywords only, and the headers of the one email it lacked.
     let asked = stand_in.asked();
@@ -378,7 +378,7 @@ fn a_server_that_takes_one_call_to_a_request_is_asked_in_two() {
     assert_eq!(stand_in.calls(), ["Mailbox/get", "Email/query", "Email/get", "Email/get"]);
     assert_eq!(stand_in.api_requests(), 4);
     let inbox = page_of(&pieces, &ids.inbox);
-    assert_eq!((subjects(inbox), inbox.messages[0].server.read, inbox.afresh), (vec!["only"], true, true));
+    assert_eq!((subjects(inbox), inbox.messages[0].server.read, inbox.afresh), (vec!["only"], Some(true), true));
     assert!(last(&pieces).whole);
 }
 
@@ -1911,7 +1911,7 @@ proptest! {
         let marks = Marks { read: marks[0], flagged: marks[1], answered: marks[2], forwarded: marks[3], draft: marks[4] };
         let m = message::whole("E1", "M1", &entry, marks);
         check_message(&m);
-        prop_assert_eq!((m.server.id.as_str(), m.server.folder.as_str(), m.server.read, m.draft), ("E1", "M1", marks.read, Some(marks.draft)));
+        prop_assert_eq!((m.server.id.as_str(), m.server.folder.as_str(), m.server.read, m.draft), ("E1", "M1", Some(marks.read), Some(marks.draft)));
         // Whatever the headers say, the marks and the ids are the ones it was given.
         prop_assert_eq!((m.server.answered, m.server.forwarded, m.server.flag == FlagStatus::Flagged), (marks.answered, marks.forwarded, marks.flagged));
     }

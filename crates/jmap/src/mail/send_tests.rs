@@ -227,7 +227,7 @@ fn what_is_sent_lies_in_sent_without_its_draft_mark_and_the_window_read_after_sh
     // The window of Sent, read afterwards, has both.
     let sent = pieces.iter().flat_map(|p| p.pages.iter()).find(|page| page.folder == ids.sent).unwrap();
     assert_eq!(sent.messages.len(), 2);
-    assert!(sent.messages.iter().all(|m| m.subject == "Lunch" && m.draft == Some(false) && m.server.read));
+    assert!(sent.messages.iter().all(|m| m.subject == "Lunch" && m.draft == Some(false) && m.server.read == Some(true)));
     assert!(last(&pieces).whole);
     // The identities and the roles once, then for each message an upload and one request.
     let calls = stand_in.calls();

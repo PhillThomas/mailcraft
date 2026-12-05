@@ -334,7 +334,17 @@ pub struct ServerMessage {
     pub id: String,
     /// The server id of the folder it is in.
     pub folder: String,
-    pub read: bool,
+    /// The read state as the server last said it, or `None` while it has never said one — some
+    /// answer shapes of one server leave the field out, and an omitted state was once read as
+    /// unread and turned a fresh-read folder's every read message unread (#1783). Nothing said
+    /// keeps the message as the mailbox has it; where the server's own state is needed to
+    /// compare — to work out what waits to go up, or to put back what a refusal took — nothing
+    /// said is the server holding the unread state a mail server has never contradicted. A
+    /// message brand new to the mailbox and said without a read state still arrives unread —
+    /// this keeps what is already here; asking every shape by name is what keeps new listings
+    /// from arriving without one at all (#1783).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read: Option<bool>,
     /// The server's `$answered` and `$forwarded` marks as last said (JMAP keywords). A Graph
     /// server says neither: they stay false for a Microsoft account, and nothing is written.
     #[serde(skip_serializing_if = "is_false")]

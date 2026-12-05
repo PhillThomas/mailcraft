@@ -33,7 +33,7 @@ fn an_item_that_lacks_what_is_not_essential_is_read_with_nothing_said() {
     let got = page(&format!("<t:Create>{}</t:Create><t:Update>{}</t:Update>", bare("ID1"), bare("ID2")), 10).unwrap();
     assert_eq!(got.messages.len(), 2);
     let one = &got.messages[0];
-    assert_eq!((one.server.id.as_str(), one.server.read, one.server.categories.len(), one.subject.as_str()), ("ID1", false, 0, ""));
+    assert_eq!((one.server.id.as_str(), one.server.read, one.server.categories.len(), one.subject.as_str()), ("ID1", None, 0, ""));
     assert!(one.preview.is_empty() && one.to.is_empty() && one.received == 0);
     // An id carrying markup or a space is no id: that's a server's own template leaking, and a
     // page whose item carries one is not read (#1784, measured on Kerio naming a whole folder

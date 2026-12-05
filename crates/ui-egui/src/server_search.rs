@@ -280,7 +280,7 @@ mod tests {
                 let mut messages: Vec<GraphMessage> = (0..4).map(|i| found(&format!("AAkA-{i}"), &format!("Budget {i}"), NOW - i * 3_600)).collect();
                 messages[1].server.folder = "in".into();
                 for (i, m) in messages.iter_mut().enumerate() {
-                    m.server.read = i != 2;
+                    m.server.read = Some(i != 2);
                 }
                 tx.send(answer(&job, messages, "")).unwrap();
                 app.drive_server_search();

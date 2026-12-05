@@ -48,7 +48,7 @@ fn request() -> JmapMailRequest {
 
 fn result() -> JmapMailResult {
     let message = GraphMessage {
-        server: ServerMessage { id: "E2".into(), folder: "M1".into(), read: true, answered: true, forwarded: true, ..Default::default() },
+        server: ServerMessage { id: "E2".into(), folder: "M1".into(), read: Some(true), answered: true, forwarded: true, ..Default::default() },
         message_id: "a@mail.example.org".into(),
         subject: format!("Hello {ME}"),
         from: Address::new("Ada", ME),
@@ -255,13 +255,14 @@ fn debug_output_has_counts_only() {
 #[test]
 fn the_new_marks_of_the_server_are_written_only_when_they_are_set() {
     let plain = ServerMessage { id: "AAkA".into(), folder: "F1".into(), ..Default::default() };
-    assert_eq!(round_trip(&plain), r#"{"id":"AAkA","folder":"F1","read":false,"flag":"none","importance":"normal"}"#);
+    assert_eq!(round_trip(&plain), r#"{"id":"AAkA","folder":"F1","flag":"none","importance":"normal"}"#);
     let marked = ServerMessage { answered: true, forwarded: true, ..plain };
-    assert_eq!(
-        round_trip(&marked),
-        r#"{"id":"AAkA","folder":"F1","read":false,"answered":true,"forwarded":true,"flag":"none","importance":"normal"}"#
-    );
+    assert_eq!(round_trip(&marked), r#"{"id":"AAkA","folder":"F1","answered":true,"forwarded":true,"flag":"none","importance":"normal"}"#);
+    // A file from before the three-valued read state: its said false is still a said false,
+    // and the file writes back byte for byte the same.
+    let said: ServerMessage = serde_json::from_str(r#"{"id":"AAkA","folder":"F1","read":false,"flag":"none","importance":"normal"}"#).unwrap();
+    assert_eq!(round_trip(&said), r#"{"id":"AAkA","folder":"F1","read":false,"flag":"none","importance":"normal"}"#);
     // One from before reads as neither answered nor forwarded.
     let old: ServerMessage = serde_json::from_str(r#"{"id":"AAkA","folder":"F1","read":true}"#).unwrap();
-    assert!(old.read && !old.answered && !old.forwarded);
+    assert!(old.read == Some(true) && !old.answered && !old.forwarded);
 }

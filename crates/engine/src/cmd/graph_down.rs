@@ -206,8 +206,8 @@ pub fn take_page(mb: &mut Mailbox, index: &mut ServerIndex, account: Id, page: &
             && let Some(s) = m.server.as_mut().filter(|s| s.folder == page.folder)
         {
             let was = s.read;
-            s.read = there.read;
-            if m.read == was && m.read != there.read {
+            s.read = Some(there.read);
+            if m.read == was.unwrap_or(false) && m.read != there.read {
                 m.read = there.read;
                 down.changed += 1;
             }
@@ -325,7 +325,7 @@ pub(crate) fn new_message(folder: Id, server_folder: &str, there: &GraphMessage)
         date: there.sent,
         received: there.received,
         body: Body { text: there.preview.clone(), html: None },
-        read: server.read,
+        read: server.read.unwrap_or(false),
         answered: server.answered,
         forwarded: server.forwarded,
         flag: server.flag,
@@ -380,8 +380,10 @@ fn update(mb: &mut Mailbox, account: Id, id: Id, folder: Id, server_folder: &str
     let flag_bit_alone = mb.account(account).is_some_and(|a| a.kind == AccountKind::Jmap);
     let Ok(m) = mb.message_mut(id) else { return false };
     let now = &there.server;
-    if m.read == last.read {
-        m.read = now.read;
+    if m.read == last.read.unwrap_or(false)
+        && let Some(now_read) = now.read
+    {
+        m.read = now_read;
     }
     // The marks a JMAP server keeps as keywords, as the read state (a Graph server says neither:
     // they stay false on both sides, and what is set here stays).
@@ -472,7 +474,8 @@ fn update(mb: &mut Mailbox, account: Id, id: Id, folder: Id, server_folder: &str
     // is the last one known (#795).
     let (thread, thread_asked, thread_tries) =
         if now.thread.is_empty() { (last.thread.clone(), last.thread_asked, last.thread_tries) } else { (now.thread.clone(), false, 0) };
-    m.server = Some(ServerMessage { folder: server_folder.to_string(), gone: false, size, thread, thread_asked, thread_tries, ..now.clone() });
+    let read = now.read.or(last.read);
+    m.server = Some(ServerMessage { folder: server_folder.to_string(), gone: false, size, thread, thread_asked, thread_tries, read, ..now.clone() });
     *m != before
 }
 

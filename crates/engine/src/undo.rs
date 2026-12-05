@@ -1596,7 +1596,7 @@ fn fields(t: &Message, a: &Message, c: &Arc<Message>, now: &Mailbox, g: &BTreeSe
             m.server = t.server.clone().filter(|s| s.id == out.id).or_else(|| {
                 Some(ServerMessage {
                     id: out.id.clone(),
-                    read: t.read,
+                    read: Some(t.read),
                     flag: t.flag,
                     flag_due: t.flag_due,
                     categories: t.categories.clone(),

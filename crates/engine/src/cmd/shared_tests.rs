@@ -590,7 +590,7 @@ fn mail_in(account: Id, email: &str, folder: &str, ids: &[&str], subject: &str, 
         .iter()
         .enumerate()
         .map(|(i, id)| GraphMessage {
-            server: ServerMessage { id: (*id).into(), folder: folder.into(), read: i >= unread, ..Default::default() },
+            server: ServerMessage { id: (*id).into(), folder: folder.into(), read: Some(i >= unread), ..Default::default() },
             subject: subject.into(),
             sent: 1_791_900_000 + i as i64,
             received: 1_791_900_000 + i as i64,

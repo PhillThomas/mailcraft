@@ -56,7 +56,7 @@ pub(super) fn email(id: &str, subject: &str, received: i64) -> GraphMessage {
 /// An email as a window brings one that is here: its marks alone.
 pub(super) fn marks(id: &str, read: bool, flagged: bool) -> GraphMessage {
     let flag = if flagged { FlagStatus::Flagged } else { FlagStatus::None };
-    GraphMessage { server: ServerMessage { id: id.into(), read, flag, ..Default::default() }, ..Default::default() }
+    GraphMessage { server: ServerMessage { id: id.into(), read: Some(read), flag, ..Default::default() }, ..Default::default() }
 }
 
 pub(super) fn window(folder: &str, messages: Vec<GraphMessage>, afresh: bool) -> MessagePage {
@@ -233,7 +233,7 @@ fn a_light_run_reads_the_inbox_and_the_folder_on_screen_and_says_what_is_here() 
 fn a_window_brings_new_mail_unfetched_with_its_marks_and_what_was_changed_here_stays() {
     let (mut s, account) = session();
     let mut one = email("E1", "One", 1_000);
-    (one.server.read, one.server.answered) = (true, true);
+    (one.server.read, one.server.answered) = (Some(true), true);
     let mut two = email("E2", "Two", 2_000);
     (two.server.flag, two.server.forwarded) = (FlagStatus::Flagged, true);
     run(&mut s, account, vec![window("M1", vec![one, two], true)], true);
