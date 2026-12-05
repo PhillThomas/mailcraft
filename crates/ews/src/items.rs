@@ -137,12 +137,18 @@ impl SyncFolderItems {
     pub fn element(&self) -> Element {
         let uri = |name: &str| Element::new("t:FieldURI").attr("FieldURI", name);
         let mut extra = LISTED.iter().fold(Element::new("t:AdditionalProperties"), |all, name| all.child(uri(name)));
+        // (The read state is named in every shape, not left to the base: one server answers the
+        // `Default` base without it (measured), and an answer without it parses as unread — so a
+        // folder read afresh in a shape that left it out turns read messages unread by the
+        // folderful (#1783, where the fallback shapes met a heavy folder). Naming it is free
+        // where the base already brings it; the named field is what the measured servers that
+        // leave it out of the base still answer, the ask apart from which shape asks.)
+        extra = extra.child(uri("message:IsRead"));
         if let Shape::Ids { flag } = self.shape {
             // (Over the `IdOnly` base nothing comes by itself: the subject, the attachment flag
-            // and the read and draft state are named with the rest. The read state above all:
-            // an answer without it parses as unread, and an `Update` so parsed turns read
-            // messages unread on the way in (#1784, the review's repro).)
-            extra = extra.child(uri("item:Subject")).child(uri("item:HasAttachments")).child(uri("message:IsRead")).child(uri("message:IsDraft"));
+            // and the draft state are named with the rest, the read state with every shape
+            // above since a heavy folder's fresh read turns on it.)
+            extra = extra.child(uri("item:Subject")).child(uri("item:HasAttachments")).child(uri("message:IsDraft"));
             if flag {
                 extra = extra.child(uri("item:Flag"));
             }

@@ -669,3 +669,20 @@ fn a_delta_that_cant_be_told_is_a_state_lost_and_is_read_afresh() {
         "the folder was asked afresh, from nothing"
     );
 }
+
+/// Every page shape names the read state in its ask (measured, the lab: one server's `Default`
+/// base answers without `IsRead`, and an answer without it parses as unread — a folder read
+/// afresh in a light shape would turn its read messages unread by the folderful).
+#[test]
+fn every_page_shape_asks_for_the_read_state() {
+    let standin = heavy_inbox();
+    let mut pieces: Vec<EwsMailResult> = Vec::new();
+    sync(&standin, &mut pieces);
+    let state = standin.state();
+    let mut asked = 0;
+    for ask in state.requests.iter().filter(|r| r.operation == "SyncFolderItems") {
+        asked += 1;
+        assert_eq!(ask.body.matches("message:IsRead").count(), 1, "a page shape named the read state otherwise than once");
+    }
+    assert!(asked >= 4, "the heavy folder made this run walk the shapes: {asked} asks");
+}

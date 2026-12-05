@@ -161,3 +161,20 @@ fn a_subject_that_exactly_fills_the_xml_readers_room_is_whole() {
     assert_eq!(read(&fits), ("a b".to_string(), false), "exact");
     assert_eq!(read(&format!("{fits}c")), (String::new(), true), "one byte more");
 }
+
+/// Every page shape names the read state exactly once: no base shape promises it (measured, one
+/// server answers the `Default` base without it, and an answer without it parses as unread), and
+/// a field named twice is a schema risk of its own on the strict validators.
+#[test]
+fn every_shape_names_the_read_state_exactly_once() {
+    for (shape, label) in [
+        (Shape::Full, "the full shape"),
+        (Shape::Lean, "the lean shape"),
+        (Shape::Bare, "the bare shape"),
+        (Shape::Ids { flag: false }, "the ids shape"),
+        (Shape::Ids { flag: true }, "the ids shape with the flag"),
+    ] {
+        let xml = SyncFolderItems::new("an-item-id", "", 100, shape).element().write();
+        assert_eq!(xml.matches("message:IsRead").count(), 1, "{label} asked the read state otherwise than once");
+    }
+}
