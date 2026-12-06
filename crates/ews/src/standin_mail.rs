@@ -720,9 +720,14 @@ impl State {
                 (self.state_text(&["d", &folder.id, &reached.to_string()]), !more)
             }
         };
-        let inner = format!(
+        let mut inner = format!(
             "<m:SyncState>{state}</m:SyncState><m:IncludesLastItemInRange>{last}</m:IncludesLastItemInRange><m:Changes>{changes}</m:Changes>"
         );
+        if self.oversized_deltas && parts.get(2).is_some_and(|carried| carried.is_some()) {
+            // The servlet's trick in miniature: an XML answer of megabytes saying nothing, so a
+            // page of one is still answered past the reader's floor (#2407).
+            inner.push_str(&" ".repeat(17 * 1024 * 1024));
+        }
         Ok((200, "NoError".into(), response("SyncFolderItems", &ok_message("SyncFolderItems", &inner))))
     }
 

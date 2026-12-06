@@ -94,12 +94,13 @@ fn a_transport_that_refuses_heavy_answers_is_asked_smaller_too() {
 }
 
 #[test]
-fn a_server_that_always_answers_too_heavy_costs_one_problem_and_no_loop() {
+fn a_message_heavier_than_the_floor_is_read_once_big_and_the_run_moves_on() {
     let standin = StandIn::new();
     {
         let mut s = standin.state();
-        // (One message so heavy that even a page of it alone outweighs any answer read: the
-        // run shrinks to the floor, fails once there, and the account says one problem.)
+        // (One message so heavy that a page of it alone outweighs the floor: the run shrinks
+        // to the floor, reads this one answer big — within the one-off budget — and the mail
+        // arrives instead of the folder dying (#2407).)
         let id = s.deliver("inbox", "Mountain", false);
         if let Some(item) = s.items.iter_mut().find(|i| i.id == id) {
             item.preview = "x".repeat(20_000_000);
@@ -108,11 +109,122 @@ fn a_server_that_always_answers_too_heavy_costs_one_problem_and_no_loop() {
     let mut pieces: Vec<EwsMailResult> = Vec::new();
     let cancel = AtomicBool::new(false);
     block_on(sync_mail(&client(), &standin, &request(), &cancel, &mut |_| true, &mut |piece| pieces.push(piece))).unwrap();
+    let problems: Vec<&String> = pieces.iter().flat_map(|p| &p.errors).collect();
+    assert!(problems.is_empty(), "a monster read once big is no problem at all: {problems:?}");
+    let arrived = pieces.iter().flat_map(|p| &p.pages).flat_map(|page| &page.messages).any(|m| m.subject == "Mountain");
+    assert!(arrived, "the monster arrived as mail");
     let asks = standin.state().requests.iter().filter(|r| r.operation == "SyncFolderItems").count();
-    // (200, 100, 50, 25, 12, 6, 3, 2, 1: down to the floor; no folder is asked beyond it.)
-    assert!((9..=30).contains(&asks), "the page shrinks to the floor and stops there: {asks} asks");
+    // (9 asks down the ladder, and the floor asked once more with room: no loop, no more.)
+    assert!((10..=31).contains(&asks), "the floor is asked big once and no further: {asks} asks");
+}
+
+#[test]
+fn a_message_beyond_the_one_big_answer_costs_one_problem_and_no_loop() {
+    let standin = StandIn::new();
+    {
+        let mut s = standin.state();
+        // (A monster past the one answer's room even: the run shrinks to the floor, reads the
+        // one answer big, the answer outweighs the room too, and the folder says one problem
+        // exactly as it did — the budget has a limit and says so once, not forever (#2407).)
+        let id = s.deliver("inbox", "Everest", false);
+        if let Some(item) = s.items.iter_mut().find(|i| i.id == id) {
+            item.preview = "x".repeat(70_000_000);
+        }
+    }
+    let mut pieces: Vec<EwsMailResult> = Vec::new();
+    let cancel = AtomicBool::new(false);
+    block_on(sync_mail(&client(), &standin, &request(), &cancel, &mut |_| true, &mut |piece| pieces.push(piece))).unwrap();
     let problems: Vec<&String> = pieces.iter().flat_map(|p| &p.errors).collect();
     assert_eq!(problems.len(), 1, "one problem said, as ever: {problems:?}");
+    let asks = standin.state().requests.iter().filter(|r| r.operation == "SyncFolderItems").count();
+    assert!((10..=31).contains(&asks), "the floor is asked big once and the folder is let go: {asks} asks");
+}
+
+#[test]
+fn a_monster_in_the_changes_is_read_once_big_and_never_read_afresh() {
+    let standin = StandIn::new();
+    {
+        let mut s = standin.state();
+        s.deliver("inbox", "First", false);
+    }
+    let mut pieces: Vec<EwsMailResult> = Vec::new();
+    let cancel = AtomicBool::new(false);
+    block_on(sync_mail(&client(), &standin, &request(), &cancel, &mut |_| true, &mut |piece| pieces.push(piece))).unwrap();
+    let (folder, state) = pieces
+        .iter()
+        .flat_map(|p| &p.pages)
+        .find(|page| page.messages.iter().any(|m| m.subject == "First"))
+        .map(|page| (page.folder.clone(), page.state.clone()))
+        .expect("a state to carry on from");
+    {
+        let mut s = standin.state();
+        // (The delta answered past the floor however small the page: whole messages on the
+        // list, a megabyte of answer saying one new message.)
+        s.oversized_deltas = true;
+        s.deliver("inbox", "Fresh one", false);
+    }
+    let second = EwsMailRequest {
+        email: "ada@example.org".into(),
+        url: URL.into(),
+        states: vec![mailcraft_model::sync::EwsFolderState { folder: folder.clone(), state }],
+        ..Default::default()
+    };
+    let before = standin.state().requests.len();
+    let mut again: Vec<EwsMailResult> = Vec::new();
+    block_on(sync_mail(&client(), &standin, &second, &cancel, &mut |_| true, &mut |piece| again.push(piece))).unwrap();
+    for piece in &again {
+        assert!(piece.errors.is_empty(), "an answer read once big is no error: {:?}", piece.errors);
+    }
+    assert!(again.iter().flat_map(|p| &p.pages).flat_map(|page| &page.messages).any(|m| m.subject == "Fresh one"), "the monster message arrived");
+    let state = standin.state();
+    assert!(
+        !state
+            .requests
+            .iter()
+            .skip(before)
+            .any(|a| a.operation == "SyncFolderItems" && a.body.contains(&folder) && !a.body.contains("<m:SyncState>")),
+        "the folder was never read afresh: the answer fit the one big read"
+    );
+}
+
+/// A servlet with more monsters than a mailbox has a limit too: eight pages may cost a run
+/// the heavy read each, and the ninth lets the folder go with its one problem — the budget
+/// is per answer, and the count is per folder (review, #2407).
+#[test]
+fn a_folder_of_more_monsters_than_the_budget_dies_once() {
+    let standin = StandIn::new();
+    {
+        let mut s = standin.state();
+        s.deliver("inbox", "Quiet one", false);
+    }
+    let mut pieces: Vec<EwsMailResult> = Vec::new();
+    let cancel = AtomicBool::new(false);
+    block_on(sync_mail(&client(), &standin, &request(), &cancel, &mut |_| true, &mut |piece| pieces.push(piece))).unwrap();
+    let (folder, state) = pieces
+        .iter()
+        .flat_map(|p| &p.pages)
+        .find(|page| page.messages.iter().any(|m| m.subject == "Quiet one"))
+        .map(|page| (page.folder.clone(), page.state.clone()))
+        .expect("a state to carry on from");
+    {
+        let mut s = standin.state();
+        s.oversized_deltas = true;
+        for n in 0..12 {
+            s.deliver("inbox", &format!("Monster {n}"), false);
+        }
+    }
+    let second = EwsMailRequest {
+        email: "ada@example.org".into(),
+        url: URL.into(),
+        states: vec![mailcraft_model::sync::EwsFolderState { folder, state }],
+        ..Default::default()
+    };
+    let mut again: Vec<EwsMailResult> = Vec::new();
+    block_on(sync_mail(&client(), &standin, &second, &cancel, &mut |_| true, &mut |piece| again.push(piece))).unwrap();
+    let problems: Vec<&String> = again.iter().flat_map(|p| &p.errors).collect();
+    assert_eq!(problems.len(), 1, "past the budget the folder says one problem, not nine: {problems:?}");
+    let asks = standin.state().requests.iter().filter(|r| r.operation == "SyncFolderItems").count();
+    assert!((20..=32).contains(&asks), "the budget paid eight pages and the folder was let go: {asks} asks");
 }
 
 #[test]

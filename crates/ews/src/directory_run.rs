@@ -104,7 +104,8 @@ pub async fn sync_directory<E: HttpExchange>(
     wait: &mut dyn FnMut(u32) -> bool,
 ) -> mailcraft_model::sync::EwsDirectoryResult {
     let mut run = Run {
-        client,
+        client: std::borrow::Cow::Borrowed(client),
+        plain: client,
         exchange,
         cancel,
         wait,
@@ -118,6 +119,8 @@ pub async fn sync_directory<E: HttpExchange>(
         one_at_a_time: crate::run::ONE_AT_A_TIME,
         page: crate::run::PAGE,
         page_said: false,
+        heavy_read: false,
+        heavy_reads: 0,
         store: crate::folder::Store::Primary,
     };
     let mut out = mailcraft_model::sync::EwsDirectoryResult {

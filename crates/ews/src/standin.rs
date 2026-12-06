@@ -257,6 +257,10 @@ pub struct State {
     /// The server's `Default` shape brings no read state: it comes only when the read state is
     /// named (measured on one server, #1783). An ask that doesn't name it answers without it.
     pub omits_read_in_default: bool,
+    /// …and one whose delta answers (any read that carries a state) outweigh the reader no
+    /// matter how small the page: whitespace between the tags, an answer of megabytes saying
+    /// nothing — the servlet that hangs whole messages on the list, in miniature (#1784, #2407).
+    pub oversized_deltas: bool,
     /// The versions every request asked for, in order.
     pub versions: Vec<String>,
     /// The organisation's address list, for `ResolveNames` (#1262) and its Offline Address Book
@@ -337,6 +341,7 @@ impl Default for State {
             busy_get_item: false,
             busy_ops: Vec::new(),
             ignores_max: false,
+            oversized_deltas: false,
             transport_caps_bodies: false,
             bad_items_in: String::new(),
             issued: 0,
