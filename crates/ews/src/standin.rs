@@ -254,6 +254,10 @@ pub struct State {
     /// The server's `SyncFolderItems` takes the recipients in the shape it is asked for and answers
     /// without them, as Exchange 2013 to 2019 do (#1151); `GetItem` gives them.
     pub omits_recipients: bool,
+    /// …and one whose delta answers (any read that carries a state) outweigh the reader no
+    /// matter how small the page: whitespace between the tags, an answer of megabytes saying
+    /// nothing — the servlet that hangs whole messages on the list, in miniature (#1784, #2407).
+    pub oversized_deltas: bool,
     /// The versions every request asked for, in order.
     pub versions: Vec<String>,
     /// The organisation's address list, for `ResolveNames` (#1262) and its Offline Address Book
@@ -334,6 +338,7 @@ impl Default for State {
             busy_get_item: false,
             busy_ops: Vec::new(),
             ignores_max: false,
+            oversized_deltas: false,
             transport_caps_bodies: false,
             bad_items_in: String::new(),
             issued: 0,

@@ -569,7 +569,8 @@ fn calendar_folder() -> crate::folder::FolderInfo {
 fn test_run<'a>(client: &'a crate::Client, server: &'a Script) -> crate::run::Run<'a, Script> {
     static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     crate::run::Run {
-        client,
+        client: std::borrow::Cow::Borrowed(client),
+        plain: client,
         exchange: server,
         cancel: &CANCEL,
         wait: Box::leak(Box::new(|_| true)),
@@ -583,6 +584,8 @@ fn test_run<'a>(client: &'a crate::Client, server: &'a Script) -> crate::run::Ru
         one_at_a_time: crate::run::ONE_AT_A_TIME,
         page: crate::run::PAGE,
         page_said: false,
+        heavy_read: false,
+        heavy_reads: 0,
         store: crate::folder::Store::Primary,
     }
 }

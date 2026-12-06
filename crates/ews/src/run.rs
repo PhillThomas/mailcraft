@@ -63,6 +63,19 @@ pub const PAGE: u32 = 200;
 
 /// The smallest a folder's page shrinks to: the least `MaxChangesReturned` the schema takes.
 const MIN_PAGE: u32 = 1;
+
+/// One answer's room for a message heavier than the floor can read (#2407): the servlets that
+/// hang whole messages on a list answer one message at a time heavier than [`http::RESPONSE_LIMIT`]
+/// whatever was asked, and the folder died at that floor. The servlet has served this big (#964);
+/// no answer is ever read this size twice in a row, and nothing else asks for it.
+/// …one ask is never retried big, and nothing else asks for it.
+const BIG_ANSWER: usize = 64 * 1024 * 1024;
+
+/// Big reads one folder may cost a run before it is let go with its one problem: a server that
+/// answers every page at a megabyte whatever the ask should be paid for, but not for the whole
+/// folder. Eight measured monsters is a mailbox; more than that is a servlet having a day, and
+/// the floor's death then says so once instead of per page (review, #2407).
+const MAX_HEAVY_READS: usize = 8;
 /// How many times one request is made again for a busy server.
 pub(crate) const BUSY_TRIES: u32 = 3;
 /// The most folders one run reads, and the most pages of one folder.
@@ -151,7 +164,11 @@ impl Outcome {
 pub(crate) const ONE_AT_A_TIME: u32 = 200;
 
 pub(crate) struct Run<'a, E: HttpExchange> {
-    pub(crate) client: &'a Client,
+    /// The client asks are made with: itself until one answer must be read big (#2407), then a
+    /// clone with the room, then itself again as soon as that answer is in.
+    pub(crate) client: std::borrow::Cow<'a, Client>,
+    /// The client as it arrived: what the answer budget comes back to after one big read.
+    pub(crate) plain: &'a Client,
     pub(crate) exchange: &'a E,
     pub(crate) cancel: &'a AtomicBool,
     pub(crate) wait: &'a mut dyn FnMut(u32) -> bool,
@@ -184,12 +201,17 @@ pub(crate) struct Run<'a, E: HttpExchange> {
     pub(crate) page: u32,
     /// The pages were shrunk this run: said once, with no folder named.
     pub(crate) page_said: bool,
+    /// This page is being read big: one ask's state, back to false when the page is in (#2407).
+    pub(crate) heavy_read: bool,
+    /// Big reads this folder has cost the run: counted to [`MAX_HEAVY_READS`] (#2407).
+    pub(crate) heavy_reads: usize,
 }
 
 impl<'a, E: HttpExchange> Run<'a, E> {
     pub(crate) fn new(client: &'a Client, exchange: &'a E, cancel: &'a AtomicBool, wait: &'a mut dyn FnMut(u32) -> bool) -> Self {
         Run {
-            client,
+            client: std::borrow::Cow::Borrowed(client),
+            plain: client,
             exchange,
             cancel,
             wait,
@@ -204,11 +226,25 @@ impl<'a, E: HttpExchange> Run<'a, E> {
             store: Store::Primary,
             page: PAGE,
             page_said: false,
+            heavy_read: false,
+            heavy_reads: 0,
         }
     }
 }
 
 impl<E: HttpExchange> Run<'_, E> {
+    /// Ends a big read: the plain client is back, and any lower schema version the heavy ask
+    /// learned goes on the plain one — the server said it, whatever client was holding it.
+    fn back_to_the_floor(&mut self) {
+        if self.heavy_read {
+            self.heavy_read = false;
+            if let std::borrow::Cow::Owned(heavy) = &self.client {
+                self.plain.keep_lower_version(heavy.version());
+            }
+            self.client = std::borrow::Cow::Borrowed(self.plain);
+        }
+    }
+
     /// Sends `operation` and reads the answer with `read`, again after a busy server's wait.
     pub(crate) async fn ask<T>(&mut self, operation: &Element, read: &dyn Fn(&Reply) -> Result<T, Error>) -> Result<T, Asked> {
         self.ask_with(operation, read, false).await
@@ -838,12 +874,31 @@ impl<E: HttpExchange> Run<'_, E> {
         (number, folders): (u32, u32),
         emit: &mut dyn FnMut(EwsMailResult),
     ) -> Result<bool, Asked> {
+        let outcome = self.folder_pages(request, folder, state, (number, folders), emit).await;
+        // (No budget outlives a folder, even one left by cancel with the heavy ask in hand —
+        // and the last folder has no next folder to clean up after it (#2407, review).)
+        self.back_to_the_floor();
+        outcome
+    }
+
+    async fn folder_pages(
+        &mut self,
+        request: &EwsMailRequest,
+        folder: &str,
+        state: &str,
+        (number, folders): (u32, u32),
+        emit: &mut dyn FnMut(EwsMailResult),
+    ) -> Result<bool, Asked> {
         let (mut state, mut afresh, mut lost) = (state.to_owned(), state.is_empty(), false);
         let mut read = 0u32;
         // (The shrink of a heavy folder is that folder's own lesson: the next one is asked at
         // the full page again, rather than reading its server through the page size some other
         // folder's answer taught (#1783, the review).)
         self.page = PAGE;
+        // (And the big-read budget of its own: a failed big read elsewhere must not have left
+        // this folder's asks reading heavy, and its monsters count afresh (#2407, review).)
+        self.heavy_reads = 0;
+        self.back_to_the_floor();
         // (A server older than Exchange 2013 is asked for what its schema has from the start, #1349.)
         if self.shape != Shape::Bare && !self.client.version().has_preview() {
             self.shape = Shape::Bare;
@@ -893,8 +948,30 @@ impl<E: HttpExchange> Run<'_, E> {
                     }
                     continue;
                 }
-                Err(other) => return Err(other),
+                // (One message at a time — the ladder's floor, measured as the ask Kerio answers
+                // past the reader even afresh — and the answer still outweighs the floor: a
+                // monster message is a monster however light the ask, the servlet hanging the
+                // whole message on the list (#964). The floor was the folder's death sentence,
+                // not the server's will: this one answer is read big, because the choice is
+                // reading the mail or losing the folder. The budget is one answer's — back down
+                // as soon as the page is in, or the moment the ask is given up on — and at most
+                // [`MAX_HEAVY_READS`] of them per folder (#2407, review).)
+                Err(Asked::TooLarge) if self.page == MIN_PAGE && !self.heavy_read && self.heavy_reads < MAX_HEAVY_READS => {
+                    self.heavy_reads = self.heavy_reads.saturating_add(1);
+                    self.heavy_read = true;
+                    self.client = std::borrow::Cow::Owned(self.client.as_ref().clone().with_answer_limit(BIG_ANSWER));
+                    log::warn!("ews mail: one message at a time still outweighs the read limit; reading this one answer big");
+                    continue;
+                }
+                Err(other) => {
+                    self.back_to_the_floor();
+                    return Err(other);
+                }
             };
+            if self.heavy_read {
+                self.back_to_the_floor();
+                log::info!("ews mail: the heavy answer was read; the reading is back to the floor");
+            }
             read = read.saturating_add(u32::try_from(page.messages.len()).unwrap_or(u32::MAX));
             let mut messages = page.messages;
             self.recipients(&mut messages).await?;
