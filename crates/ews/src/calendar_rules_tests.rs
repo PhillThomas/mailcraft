@@ -113,9 +113,13 @@ fn a_change_without_a_version_to_name_is_not_sent() {
 #[test]
 fn a_change_to_an_item_changed_on_the_server_leaves_the_server_s_version() {
     for code in ["ErrorIrresolvableConflict", "ErrorStaleObject"] {
-        let server = Script::new(&[refused("UpdateItem", code)]);
+        // The claim, this time, is honest: the read of the item (the arbiter the refusal sends)
+        // names a newer version than the change was made to — Refused, the engine puts the
+        // server's version back and tells the owner. A read that says otherwise is the
+        // arbiter's own tests, in `directory_conflict_tests`.
+        let newer = r#"<t:CalendarItem><t:ItemId Id="e-1" ChangeKey="ck-9"/><t:Start>2026-10-10T10:00:00Z</t:Start><t:End>2026-10-10T11:00:00Z</t:End></t:CalendarItem>"#;
+        let server = Script::new(&[refused("UpdateItem", code), ok("GetItem", newer)]);
         let outcome = push(&server, update(EventFields { title: Some("Board".into()), ..Default::default() }));
-        // Refused: the engine puts the server's version back and tells the owner.
         assert_eq!((outcome.result, outcome.error.as_str()), (EventResult::Refused, "it was changed on the server meanwhile"), "{code}");
     }
 }
@@ -177,7 +181,10 @@ fn an_answer_is_sent_by_the_server_only_with_the_owner_s_yes() {
 
 #[test]
 fn an_answer_to_an_older_version_of_the_meeting_leaves_the_server_s() {
-    let server = Script::new(&[refused("CreateItem", "ErrorIrresolvableConflict")]);
+    // The answer's claim about the meeting goes through the arbiter too: the read names a newer
+    // version than the answer held, so the claim stands and the old rule keeps the server's item.
+    let newer = r#"<t:CalendarItem><t:ItemId Id="e-1" ChangeKey="ck-9"/><t:Start>2026-10-10T10:00:00Z</t:Start><t:End>2026-10-10T11:00:00Z</t:End></t:CalendarItem>"#;
+    let server = Script::new(&[refused("CreateItem", "ErrorIrresolvableConflict"), ok("GetItem", newer)]);
     let outcome = push(&server, answer(true));
     assert_eq!((outcome.result, outcome.error.as_str()), (EventResult::Refused, "it was changed on the server meanwhile"));
 }
