@@ -923,7 +923,15 @@ impl<E: HttpExchange> Run<'_, E> {
                 (outcome, None)
             }
             Err(Asked::Stop(stop)) => (refusal(outcome, Asked::Stop(stop.clone())), Some(stop)),
-            Err(asked) => (refusal(outcome, asked), None),
+            Err(asked) => {
+                // An answer's refusal claims the same thing about the meeting it references that an
+                // update claims about its item, so it takes the arbiter too: the read of that item,
+                // with that key, is exactly what the claim asserted.
+                let claims =
+                    matches!(op.kind, EventChangeKind::Update | EventChangeKind::Delete | EventChangeKind::Respond) && claims_changed(&asked);
+                let outcome = refusal(outcome, asked);
+                if claims { self.item_moved_after_all(outcome).await } else { (outcome, None) }
+            }
         }
     }
 
@@ -1169,7 +1177,11 @@ impl<E: HttpExchange> Run<'_, E> {
                 (outcome, None)
             }
             Err(Asked::Stop(stop)) => (refusal_contact(outcome, Asked::Stop(stop.clone())), Some(stop)),
-            Err(asked) => (refusal_contact(outcome, asked), None),
+            Err(asked) => {
+                let claims = matches!(op.kind, ContactChangeKind::Change | ContactChangeKind::Delete) && claims_changed(&asked);
+                let outcome = refusal_contact(outcome, asked);
+                if claims { self.contact_moved_after_all(outcome).await } else { (outcome, None) }
+            }
         }
     }
 
@@ -1452,6 +1464,142 @@ fn forward_item(id: &str, to: &[mailcraft_model::Address], comment: &str) -> Ele
     Element::new("m:CreateItem").attr("MessageDisposition", "SendAndSaveCopy").child(Element::new("m:Items").child(item))
 }
 
+/// How long a change waits before it is asked again after a refused claim, in seconds.
+const CLAIM_RETRY_SECONDS: u32 = 300;
+
+/// What an arbiter's read of the item a server claimed as changed had to say.
+enum Claim {
+    /// It still carries the version the change named: the claim was for nothing.
+    Same,
+    /// It carries a different version: the claim holds, and the server's version wins.
+    Changed,
+    /// It is off the server: the same sense as `refusal`'s `ErrorItemNotFound`.
+    Gone,
+    /// The read couldn't be made to say: the claim stands unverified, and the edit waits.
+    Unknown,
+}
+
+/// Whether `asked` is a server's claim that the item changed under the change's feet — the
+/// claims worth arbitrating, on the ops that name a version of one item (a meeting answer and
+/// a create are not: their conflict is answered by the rules they already follow). A typed answer, so a rewording of `refusal`'s texts can never
+/// switch the arbiter off quietly.
+fn claims_changed(asked: &Asked) -> bool {
+    match asked {
+        // A server that demands a version we didn't name says something about our request, not
+        // about the item changing: asking again after a read is the old answer, not an arbiter.
+        Asked::Code(ResponseCode::ChangeKeyRequired) => false,
+        Asked::Code(ResponseCode::Other(code)) => code == "ErrorIrresolvableConflict" || code == "ErrorStaleObject",
+        _ => false,
+    }
+}
+
+impl<E: HttpExchange> Run<'_, E> {
+    /// A server that claims an event "changed there" may be mistaken: Kerio Connect refuses a
+    /// change with `ErrorIrresolvableConflict` while the item still carries the very version the
+    /// change named, for minutes at a time, and its own read then names that version back. Ask
+    /// the item, and let the read rather than the claim decide: only a read that shows a newer
+    /// version keeps the claim and drops the owner's edit in the server's favour — the same
+    /// version fails the change for a later retry, a gone item says gone, and a read that can't
+    /// say anything waits too, because an unverified claim has not proved the edit beaten.
+    /// Along with the outcome, whether the read's own answer stopped the run.
+    async fn item_moved_after_all(&mut self, mut outcome: EventOutcome) -> (EventOutcome, Option<Stop>) {
+        if outcome.result != EventResult::Refused || outcome.op.remote.is_empty() || !crate::folder::valid_id(&outcome.op.remote) {
+            return (outcome, None);
+        }
+        if outcome.op.change_key.is_empty() {
+            // No version named, nothing to compare: no answer could ever say the item changed
+            // under a version we never held. Wait; the next read brings a key to name.
+            outcome.result = EventResult::Failed;
+            outcome.error = "the server reported a conflict that couldn't be checked; it will be tried again".to_owned();
+            outcome.retry_after = Some(CLAIM_RETRY_SECONDS);
+            return (outcome, None);
+        }
+        let ask = directory::GetCalendarItems::new(std::slice::from_ref(&outcome.op.remote));
+        let (claim, stop) = match self.ask(&ask.element(), &|reply| ask.answer(reply)).await {
+            Ok(items) => (
+                match items.first() {
+                    Some(directory::Got::Item(item)) if item.id == outcome.op.remote && !item.change_key.is_empty() => {
+                        if item.change_key == outcome.op.change_key { Claim::Same } else { Claim::Changed }
+                    }
+                    Some(directory::Got::Gone) => Claim::Gone,
+                    _ => Claim::Unknown,
+                },
+                None,
+            ),
+            Err(Asked::Stop(stop)) => (Claim::Unknown, Some(stop)),
+            Err(_) => (Claim::Unknown, None),
+        };
+        match claim {
+            Claim::Gone => {
+                outcome.result = EventResult::Gone;
+                outcome.error = String::new();
+            }
+            Claim::Same => {
+                log::info!("ews calendar: the server claimed the item {} had changed, then read it back unchanged", outcome.op.remote);
+                outcome.result = EventResult::Failed;
+                outcome.error = "the server reported a conflict but read back the same version; it will be tried again".to_owned();
+                outcome.retry_after = Some(CLAIM_RETRY_SECONDS);
+            }
+            Claim::Unknown => {
+                outcome.result = EventResult::Failed;
+                outcome.error = "the server reported a conflict that couldn't be checked; it will be tried again".to_owned();
+                outcome.retry_after = Some(CLAIM_RETRY_SECONDS);
+            }
+            // The read names a newer version: the claim holds exactly as `refusal` left it.
+            Claim::Changed => {}
+        }
+        (outcome, stop)
+    }
+
+    /// [`Run::item_moved_after_all`] over a contact: same claim, same check, same waiting.
+    async fn contact_moved_after_all(&mut self, mut outcome: ContactOutcome) -> (ContactOutcome, Option<Stop>) {
+        let key_held = outcome.op.values.change_key.clone();
+        if outcome.result != ContactResult::Refused || outcome.op.remote.is_empty() || !crate::folder::valid_id(&outcome.op.remote) {
+            return (outcome, None);
+        }
+        if key_held.is_empty() {
+            outcome.result = ContactResult::Failed;
+            outcome.error = "the server reported a conflict that couldn't be checked; it will be tried again".to_owned();
+            outcome.retry_after = Some(CLAIM_RETRY_SECONDS);
+            return (outcome, None);
+        }
+        let ask = directory::GetContactItems::new(&[(outcome.op.remote.clone(), key_held.clone())]);
+        let (claim, stop) = match self.ask(&ask.element(), &|reply| ask.answer(reply)).await {
+            Ok(items) => (
+                match items.first() {
+                    Some(directory::GotContact::Item(item)) if item.id == outcome.op.remote && !item.change_key.is_empty() => {
+                        if item.change_key == key_held { Claim::Same } else { Claim::Changed }
+                    }
+                    Some(directory::GotContact::Gone) => Claim::Gone,
+                    _ => Claim::Unknown,
+                },
+                None,
+            ),
+            Err(Asked::Stop(stop)) => (Claim::Unknown, Some(stop)),
+            Err(_) => (Claim::Unknown, None),
+        };
+        match claim {
+            Claim::Gone => {
+                outcome.result = ContactResult::Gone;
+                outcome.error = String::new();
+            }
+            Claim::Same => {
+                log::info!("ews contacts: the server claimed the contact {} had changed, then read it back unchanged", outcome.op.remote);
+                outcome.result = ContactResult::Failed;
+                outcome.error = "the server reported a conflict but read back the same version; it will be tried again".to_owned();
+                outcome.retry_after = Some(CLAIM_RETRY_SECONDS);
+            }
+            Claim::Unknown => {
+                outcome.result = ContactResult::Failed;
+                outcome.error = "the server reported a conflict that couldn't be checked; it will be tried again".to_owned();
+                outcome.retry_after = Some(CLAIM_RETRY_SECONDS);
+            }
+            Claim::Changed => {}
+        }
+        (outcome, stop)
+    }
+}
+
 #[cfg(test)]
 #[path = "directory_run_tests.rs"]
 mod tests;
@@ -1463,3 +1611,7 @@ mod rules_tests;
 #[cfg(test)]
 #[path = "contact_notes_tests.rs"]
 mod contact_notes_tests;
+
+#[cfg(test)]
+#[path = "directory_conflict_tests.rs"]
+mod conflict_tests;
